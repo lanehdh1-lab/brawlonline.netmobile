@@ -4,7 +4,8 @@
 # Not a release build: no game code is needed. EmissaryRecomp's program is left out of the APK, as in a release, and
 # the app downloads its pack from KittenBrix/brawlonline.net's releases. The app is installed as its own app,
 # net.brawlonline.emissary.mobiletest ("BrawlOnline test"), beside the real one, and signed with
-# tools/android-test/test.keystore, so each test build installs over the one before. Published as the fork's
+# tools/android-test/test.keystore (the release build type takes the debug key without EMISSARY_KEYSTORE), so each test
+# build installs over the one before. The release build type strips the native libraries (the debug one was 378 MB). Published as the fork's
 # prerelease `mobile-test`, which the app's own updater never takes (it reads android-v* tags only).
 name: android-test-build
 
@@ -129,11 +130,11 @@ jobs:
         run: |
           code=$(( ( $(date -u +%s) - $(date -u -d 2026-01-01 +%s) ) / 60 + 1000 ))
           echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
-          gradle -p emissary/wiicompiled/android assembleDebug --no-daemon --console=plain \
+          gradle -p emissary/wiicompiled/android assembleRelease --no-daemon --console=plain \
             -Pabis=arm64-v8a -PversionName="$APP_VERSION-mobiletest" -PversionCode=$code \
             -PbrawlOnlineDolphin="$GITHUB_WORKSPACE/client/dolphin/Source/Android" -PbrawlOnlineVersion=$APP_VERSION
           mkdir -p out
-          cp emissary/wiicompiled/android/app/build/outputs/apk/debug/app-debug.apk out/BrawlOnline-mobiletest-arm64.apk
+          cp emissary/wiicompiled/android/app/build/outputs/apk/release/app-release.apk out/BrawlOnline-mobiletest-arm64.apk
           ls -l out
 
       - name: Check the APK
