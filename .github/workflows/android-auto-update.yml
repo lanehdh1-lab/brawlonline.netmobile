@@ -9,7 +9,7 @@
 #      scenario there: that update needs a person, and the run's report says which files. Then the launcher's
 #      renderer and Android code are type-checked (what android-auto-release.yml checks before building).
 #   2. builds what it merged: the game plugin, the launcher (type-checked), the APK (a test app,
-#      net.brawlonline.emissary.mobiletest, tools/android-test/test.keystore).
+#      net.brawlonline.emissary.test, tools/android-test/test.keystore).
 #   3. installs it on an Android 14 emulator over the last test app, starts it twice, fails on any crash.
 #   4. publishes the APK and the report as this fork's prerelease auto-test (the merged branch as auto/<scenario>).
 #
@@ -284,11 +284,13 @@ jobs:
           rm -rf "$app/native/assets/launcher" "$app/native/assets/plugins"
           cp -r client/launcher/release/android "$app/native/assets/launcher"
           cp -r client/launcher/release/plugins "$app/native/assets/plugins"
-          sed -i "s/applicationId 'net.brawlonline.emissary'/applicationId 'net.brawlonline.emissary.mobiletest'/" "$app/app/build.gradle"
+          sed -i "s/applicationId 'net.brawlonline.emissary'/applicationId 'net.brawlonline.emissary.test'/" "$app/app/build.gradle"
           sed -i "0,/compileSdk /s//ndkVersion '30.0.15729638'\n    compileSdk /" "$app/app/build.gradle"
           sed -i 's|<string name="app_name">BrawlOnline</string>|<string name="app_name">BrawlOnline test</string>|' \
             "$app/app/src/main/res/values/strings.xml"
-          mkdir -p ~/.android && cp tools-src/tools/android-test/test.keystore ~/.android/debug.keystore
+          # Signed with the test key itself (copied to ~/.android/debug.keystore Gradle ignored it: a random key each time).
+          export EMISSARY_KEYSTORE="$PWD/tools-src/tools/android-test/test.keystore" EMISSARY_KEYSTORE_PASSWORD=android \
+            EMISSARY_KEY_ALIAS=androiddebugkey
           echo "sdk.dir=$ANDROID_HOME" > "$app/local.properties"
           curl -fsSL -o gradle.zip https://services.gradle.org/distributions/gradle-9.6.1-bin.zip
           unzip -q gradle.zip -d "$RUNNER_TEMP"
@@ -341,7 +343,7 @@ jobs:
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
-      PKG: net.brawlonline.emissary.mobiletest
+      PKG: net.brawlonline.emissary.test
     steps:
       - uses: actions/download-artifact@v4
         with:
