@@ -2,16 +2,19 @@
 # lanehdh1-lab's fork; docs/android-releases.md "Keeping up with upstream" is the same work by hand).
 #
 # For each scenario in .github/auto-update/scenarios.json (on a push to this branch) it:
-#   1. merges upstream Brawl Online, and kalomaze's EmissaryRecomp into KittenBrix's, and sets android.lock
-#      (.github/auto-update/update.sh). A conflict stops the scenario there: that update needs a person, and the
-#      run's report says which files.
+#   1. merges upstream Brawl Online (UPSTREAM_REF=release: the commit the desktop release was built from,
+#      release-commit.sh, checked against "expect_upstream"), with conflicts resolved as earlier merges resolved them
+#      (git rerere, learned from the base's merges and "rerere_from"'s), and kalomaze's EmissaryRecomp into
+#      KittenBrix's, and sets android.lock (.github/auto-update/update.sh). A conflict rerere doesn't know stops the
+#      scenario there: that update needs a person, and the run's report says which files. Then the launcher's
+#      renderer and Android code are type-checked (what android-auto-release.yml checks before building).
 #   2. builds what it merged: the game plugin, the launcher (type-checked), the APK (a test app,
 #      net.brawlonline.emissary.mobiletest, tools/android-test/test.keystore).
 #   3. installs it on an Android 14 emulator over the last test app, starts it twice, fails on any crash.
 #   4. publishes the APK and the report as this fork's prerelease auto-test (the merged branch as auto/<scenario>).
 #
-# Live, on KittenBrix/brawlonline.net, the same steps would run twice an hour against the live desktop feed and, when
-# everything passed, publish the android-v release and move main; on a conflict or a failure, open an issue.
+# Live, on KittenBrix/brawlonline.net, android-auto-release.yml runs the same update.sh twice an hour against the live
+# desktop feed and builds a prerelease for android-promote.yml (docs/android-hooks-updater.md).
 name: android-auto-update
 
 on:
@@ -66,6 +69,7 @@ jobs:
           path: tools-src
           sparse-checkout: |
             .github/auto-update
+            .github/scripts/android-layer-report.sh
             tools/android-test
       - name: The scenario, and the desktop release it updates to
         id: plan
@@ -84,6 +88,8 @@ jobs:
             echo "desktop=$desktop"
             echo "base=$(echo "$s" | jq -r .base)"
             echo "upstream_ref=$(echo "$s" | jq -r '.upstream_ref // "main"')"
+            echo "expect_upstream=$(echo "$s" | jq -r '.expect_upstream // ""')"
+            echo "rerere_from=$(echo "$s" | jq -r '.rerere_from // ""')"
             echo "emissary_ref=$(echo "$s" | jq -r '.emissary_ref // "master"')"
             echo "emissary_upstream_ref=$(echo "$s" | jq -r '.emissary_upstream_ref // "master"')"
             echo "compare_with=$(echo "$s" | jq -r '.compare_with // ""')"
@@ -96,6 +102,7 @@ jobs:
       - name: The branch to update
         env:
           BASE: ${{ steps.plan.outputs.base }}
+          RERERE_FROM: ${{ steps.plan.outputs.rerere_from }}
         run: |
           git init -q client
           cd client
@@ -105,6 +112,11 @@ jobs:
           git fetch -q origin "$BASE" 2>/dev/null || git fetch -q kitten "$BASE"
           git checkout -q -B "auto/$SCENARIO" FETCH_HEAD
           git log -1 --format='base: %h %s' | cut -c1-160
+          # Another branch whose merges rerere learns from (a hand-made update not merged yet).
+          if [ -n "$RERERE_FROM" ]; then
+            git fetch -q kitten "$RERERE_FROM:refs/remotes/kitten/$RERERE_FROM"
+            echo "RERERE_FROM=kitten/$RERERE_FROM" >> "$GITHUB_ENV"
+          fi
 
       - name: Merge upstream, set android.lock
         id: update
@@ -114,6 +126,7 @@ jobs:
           UPSTREAM_REF: ${{ steps.plan.outputs.upstream_ref }}
           EMISSARY_REF: ${{ steps.plan.outputs.emissary_ref }}
           EMISSARY_UPSTREAM_REF: ${{ steps.plan.outputs.emissary_upstream_ref }}
+          EXPECT: ${{ steps.plan.outputs.expect_upstream }}
           REPORT: ${{ github.workspace }}/report.md
         run: |
           set +e
@@ -125,6 +138,16 @@ jobs:
             echo
             echo "_${{ steps.plan.outputs.about }}_"
           } >> "$REPORT"
+          if [ "$code" = 0 ] && [ -n "$EXPECT" ]; then
+            got=$(grep '^upstream_sha=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
+            if [ "$got" = "$EXPECT" ]; then
+              echo "- release-commit.sh: desktop $DESKTOP is ${got::9}, as expected" >> "$REPORT"
+            else
+              echo "- **release-commit.sh: desktop $DESKTOP gave ${got::9}, expected ${EXPECT::9}**" >> "$REPORT"
+              echo "::error::release-commit.sh gave $got for $DESKTOP, expected $EXPECT"
+              exit 1
+            fi
+          fi
           if [ "$code" = 2 ] || [ "$code" = 3 ]; then
             echo "- **result: needs a person** (a conflict: the merge was not made; nothing built)" >> "$REPORT"
             echo "::warning::$SCENARIO: a conflict, needs a person"
@@ -154,6 +177,30 @@ jobs:
             echo "- EmissaryRecomp: ${WITH_EMISSARY::9} and the automatic merge have $same"
           } >> "$REPORT"
           tail -5 "$REPORT"
+
+      - uses: actions/setup-node@v4
+        if: steps.update.outputs.code == '0'
+        with:
+          node-version: '24'
+
+      - name: Type-check the launcher (renderer and Android code)
+        if: steps.update.outputs.code == '0'
+        working-directory: client/launcher
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+          REPORT: ${{ github.workspace }}/report.md
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts > /dev/null
+          errors=$(npx tsc -p tsconfig.typecheck.json --noEmit --pretty false 2>&1 | grep -E "^src/(renderer|android)/.*error TS" || true)
+          if [ -n "$errors" ]; then
+            {
+              echo "- **launcher: type errors in the renderer or the Android code** (the live robot stops here for a person):"
+              echo "$errors" | head -20 | sed 's/^/  - /'
+            } >> "$REPORT"
+            echo "$errors"
+          else
+            echo "- launcher: type-checked (renderer, android), no errors" >> "$REPORT"
+          fi
 
       - name: Push the merged branch
         if: steps.update.outputs.code == '0'

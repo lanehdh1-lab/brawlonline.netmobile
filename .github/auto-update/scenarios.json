@@ -1,28 +1,32 @@
 [
   {
-    "name": "replay-0.2.44",
-    "about": "KittenBrix's 0.2.44 update replayed: android-v0.2.43's branch point, the upstream commits KittenBrix merged for 0.2.44. Built, tested and compared with the 0.2.44 KittenBrix released by hand.",
+    "name": "release-0.2.44",
+    "about": "The desktop release's own commit, worked out from its version: 0.2.44 replayed from android-v0.2.43's branch point with UPSTREAM_REF=release must find 3dbb0a4, the upstream commit KittenBrix merged by hand for 0.2.44, and end with the same files as KittenBrix's 0.2.44.",
     "base": "6037e5af9639c0ac12d2e163ed053540106a939f",
     "desktop": "0.2.44",
-    "upstream_ref": "3dbb0a4d2dd665a7566c4b34dd5a9768cee95dce",
+    "upstream_ref": "release",
+    "expect_upstream": "3dbb0a4d2dd665a7566c4b34dd5a9768cee95dce",
     "emissary_ref": "d8b052106936977edfeac4c60b83f66656642f06",
     "emissary_upstream_ref": "6689bbb5184c4d00e64c1c856e2b78da1738713a",
     "compare_with": "4ad06afe8d292053fa144a87fc1a20eb423c1077",
     "compare_emissary": "4e5e2879cb351d88ec97fa5d4a8775c2e5a536a3",
-    "build": true
+    "build": false
   },
   {
-    "name": "live-from-main",
-    "about": "Today's desktop release (the live feed) onto KittenBrix's main as it is (0.2.44 with the phone layout): upstream's 0.2.45 Settings rework meets the fork's own Settings changes.",
+    "name": "release-0.2.45-onto-main",
+    "about": "The update that stopped on five Settings files (0.2.45 onto KittenBrix's main, the phone layout), with rerere learned from KittenBrix's own 0.2.45 merge on its 0.2.45-update branch: the merge should make itself, and the type check name what upstream's API changes still ask of a person.",
     "base": "ea9d441b27fb58c5e3091e5a402abba95d413e83",
-    "desktop": "feed",
-    "build": true
+    "desktop": "0.2.45",
+    "upstream_ref": "release",
+    "rerere_from": "0.2.45-update",
+    "build": false
   },
   {
     "name": "live-from-0.2.45-update",
-    "about": "Today's desktop release onto KittenBrix's 0.2.45-update branch (0.2.45 merged by hand, with the phone layout and Configure): what the robot sees once that is main.",
+    "about": "What the live robot does once the 0.2.45 update is main: today's desktop release (the feed) by its own commit onto KittenBrix's 0.2.45-update, built, started on an emulator, published as this fork's prerelease auto-test.",
     "base": "68954e11b5c06d0a3ba5756b5417763670665321",
     "desktop": "feed",
-    "build": false
+    "upstream_ref": "release",
+    "build": true
   }
 ]
