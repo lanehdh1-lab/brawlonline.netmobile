@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# (Run again: the first run was stopped before its emulator test finished.)
 # The automatic Android update's merge step (.github/workflows/android-auto-update.yml), run in a checkout of the
 # branch to update: what docs/android-releases.md "Keeping up with upstream" does by hand.
 #
