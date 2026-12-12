@@ -1,6 +1,6 @@
 # A test APK of the phone app from KittenBrix/brawlonline.net's 0.2.45-update branch (Brawl Online 0.2.45, the phone
 # layout and the controller menu's Configure) with the EmissaryRecomp commit its android.lock names, before it goes to
-# main.
+# main. This test build also tries Android Auto (the "Android Auto" step), which is not in EmissaryRecomp yet.
 #
 # Not a release build: no game code is needed. EmissaryRecomp's program is left out of the APK, as in a release, and
 # the app downloads its pack from KittenBrix/brawlonline.net's releases. The app is installed as its own app,
@@ -122,6 +122,20 @@ jobs:
           mkdir -p ~/.android && cp client/tools/android-test/test.keystore ~/.android/debug.keystore
           echo "sdk.dir=$ANDROID_HOME" > "$app/local.properties"
 
+      # Android Auto (test only, not in EmissaryRecomp yet): the app is a game, which Android Auto shows on the car's
+      # screen while parked (Android 15 and newer; a sideloaded app needs Android Auto's developer "Unknown sources"),
+      # and the launcher's MAIN activity is also the car's launcher entry (CAR_LAUNCHER). The gamepad feature is declared
+      # already.
+      - name: Android Auto
+        run: |
+          m=emissary/wiicompiled/android/app/src/main/AndroidManifest.xml
+          sed -i 's|^\(\s*\)<application$|\1<application\n\1    android:appCategory="game"|' "$m"
+          sed -i 's|^\(\s*\)<category android:name="android.intent.category.LAUNCHER" />|&\n\1<category android:name="android.intent.category.CAR_LAUNCHER" />|' "$m"
+          test "$(grep -c 'android:appCategory="game"' "$m")" = 1
+          test "$(grep -c 'android.intent.category.CAR_LAUNCHER' "$m")" = 1
+          python3 -c "import sys, xml.dom.minidom as d; d.parse(sys.argv[1])" "$m"
+          grep -n -B1 -A1 'appCategory\|CAR_LAUNCHER' "$m"
+
       - name: Gradle
         run: |
           curl -fsSL -o gradle.zip https://services.gradle.org/distributions/gradle-9.6.1-bin.zip
@@ -150,6 +164,10 @@ jobs:
           "$bt/aapt2" dump badging "$apk" | head -3
           "$bt/apksigner" verify --print-certs "$apk" | grep -i "SHA-256"
           unzip -l "$apk" | grep -E "assets/launcher/index.html|assets/plugins/PPOnline.rel|libdolphin.so"
+          # Android Auto: the merged manifest keeps the game category and the car launcher entry.
+          "$bt/aapt2" dump xmltree --file AndroidManifest.xml "$apk" > manifest.txt
+          grep -m1 'appCategory' manifest.txt
+          grep -m1 'android.intent.category.CAR_LAUNCHER' manifest.txt
 
       - name: Publish the prerelease
         env:
@@ -162,4 +180,5 @@ jobs:
           app: net.brawlonline.emissary.mobiletest (BrawlOnline test), installs beside the real app
           brawlOnline: $APP_VERSION
           launcher: $GITHUB_SHA ($GITHUB_REF_NAME)
-          emissaryRecomp: $EMISSARY_SHA (android.lock)"
+          emissaryRecomp: $EMISSARY_SHA (android.lock)
+          androidAuto: a game on the car screen while parked (Android 15+, Android Auto developer settings > Unknown sources)"
