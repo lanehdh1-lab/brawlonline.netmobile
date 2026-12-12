@@ -6,7 +6,7 @@
 #
 # Not a release build: no game code is needed. EmissaryRecomp's program is left out of the APK, as in a release, and
 # the app downloads its pack from KittenBrix/brawlonline.net's releases. The app is installed as its own app,
-# net.brawlonline.emissary.mobiletest ("BrawlOnline test"), beside the real one, and signed with
+# net.brawlonline.emissary.test ("BrawlOnline test"), beside the real one, and signed with
 # tools/android-test/test.keystore (the release build type takes the debug key without EMISSARY_KEYSTORE), so each test
 # build installs over the one before. Native libraries stripped (the release build type, with the app's ndkVersion). Published as the fork's
 # prerelease `mobile-test`, which the app's own updater never takes (it reads android-v* tags only).
@@ -116,8 +116,11 @@ jobs:
           rm -rf "$app/native/assets/launcher" "$app/native/assets/plugins"
           cp -r client/launcher/release/android "$app/native/assets/launcher"
           mkdir -p "$app/native/assets/plugins" && cp plugins/PPOnline.rel plugins/PPOnline.json "$app/native/assets/plugins/"
-          sed -i "s/applicationId 'net.brawlonline.emissary'/applicationId 'net.brawlonline.emissary.mobiletest'/" "$app/app/build.gradle"
-          grep -q "net.brawlonline.emissary.mobiletest" "$app/app/build.gradle"
+          # A package id no earlier test build used: those (net.brawlonline.emissary.mobiletest) were each signed with a
+          # random key, and a copy left on a phone blocks any of them from installing. From here on every test build is
+          # this id signed with tools/android-test/test.keystore, so each one installs over the one before.
+          sed -i "s/applicationId 'net.brawlonline.emissary'/applicationId 'net.brawlonline.emissary.test'/" "$app/app/build.gradle"
+          grep -q "net.brawlonline.emissary.test'" "$app/app/build.gradle"
           # The NDK the app strips its native libraries with (without it Gradle keeps them whole: a 363 MB APK).
           sed -i "0,/compileSdk /s//ndkVersion '30.0.15729638'\n    compileSdk /" "$app/app/build.gradle"
           grep -n "ndkVersion" "$app/app/build.gradle"
@@ -174,7 +177,7 @@ jobs:
           gh release create mobile-test out/BrawlOnline-mobiletest-arm64.apk -R "$GITHUB_REPOSITORY" --prerelease \
             --target "$GITHUB_SHA" --title "Mobile test build" \
             --notes "versionCode: $VERSION_CODE
-          app: net.brawlonline.emissary.mobiletest (BrawlOnline test), installs beside the real app
+          app: net.brawlonline.emissary.test (BrawlOnline test), signed with the test key: installs beside the real app and over every test build from now on
           brawlOnline: $APP_VERSION
           launcher: $GITHUB_SHA ($GITHUB_REF_NAME)
           emissaryRecomp: $EMISSARY_SHA (android.lock: android-controller-fixes-0.2.45)
