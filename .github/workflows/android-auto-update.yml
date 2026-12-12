@@ -1,0 +1,361 @@
+# The Android app kept up with the desktop by itself, for updates that merge cleanly (a test of the idea, on
+# lanehdh1-lab's fork; docs/android-releases.md "Keeping up with upstream" is the same work by hand).
+#
+# For each scenario in .github/auto-update/scenarios.json (on a push to this branch) it:
+#   1. merges upstream Brawl Online, and kalomaze's EmissaryRecomp into KittenBrix's, and sets android.lock
+#      (.github/auto-update/update.sh). A conflict stops the scenario there: that update needs a person, and the
+#      run's report says which files.
+#   2. builds what it merged: the game plugin, the launcher (type-checked), the APK (a test app,
+#      net.brawlonline.emissary.mobiletest, tools/android-test/test.keystore).
+#   3. installs it on an Android 14 emulator over the last test app, starts it twice, fails on any crash.
+#   4. publishes the APK and the report as this fork's prerelease auto-test (the merged branch as auto/<scenario>).
+#
+# Live, on KittenBrix/brawlonline.net, the same steps would run twice an hour against the live desktop feed and, when
+# everything passed, publish the android-v release and move main; on a conflict or a failure, open an issue.
+name: android-auto-update
+
+on:
+  push:
+    branches: [auto-update-test]
+    paths:
+      - .github/auto-update/**
+      - .github/workflows/android-auto-update.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-auto-update
+  cancel-in-progress: true
+
+env:
+  UPSTREAM_REPO: sarahkittyy/brawlonline.net
+  EMISSARY_REPO: KittenBrix/EmissaryRecomp
+  EMISSARY_UPSTREAM: kalomaze/EmissaryRecomp
+  RELEASES_REPO: KittenBrix/brawlonline.net
+  FEED: https://brawlonline.net/updates/launcher/latest.yml
+
+jobs:
+  scenarios:
+    runs-on: ubuntu-24.04
+    outputs:
+      list: ${{ steps.read.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/auto-update
+      - id: read
+        run: echo "list=$(jq -c '[.[] | .name]' .github/auto-update/scenarios.json)" >> "$GITHUB_OUTPUT"
+
+  update:
+    needs: scenarios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJson(needs.scenarios.outputs.list) }}
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tools-src
+          sparse-checkout: |
+            .github/auto-update
+            tools/android-test
+      - name: The scenario, and the desktop release it updates to
+        id: plan
+        run: |
+          s=$(jq -c --arg n "$SCENARIO" '.[] | select(.name == $n)' tools-src/.github/auto-update/scenarios.json)
+          echo "$s" | jq .
+          desktop=$(echo "$s" | jq -r .desktop)
+          if [ "$desktop" = feed ]; then
+            desktop=$(curl -fsSL --retry 3 "$FEED" | sed -n 's/^version:[[:space:]]*["'\'']\{0,1\}\([0-9.]*\).*/\1/p' | head -1)
+            echo "desktop feed: $desktop"
+          fi
+          released=$(gh release list --repo "$RELEASES_REPO" --limit 50 --json tagName,isDraft \
+            -q '[.[] | select(.tagName | startswith("android-v")) | select(.isDraft | not)][0].tagName')
+          echo "newest Android release on $RELEASES_REPO: $released"
+          {
+            echo "desktop=$desktop"
+            echo "base=$(echo "$s" | jq -r .base)"
+            echo "upstream_ref=$(echo "$s" | jq -r '.upstream_ref // "main"')"
+            echo "emissary_ref=$(echo "$s" | jq -r '.emissary_ref // "master"')"
+            echo "emissary_upstream_ref=$(echo "$s" | jq -r '.emissary_upstream_ref // "master"')"
+            echo "compare_with=$(echo "$s" | jq -r '.compare_with // ""')"
+            echo "compare_emissary=$(echo "$s" | jq -r '.compare_emissary // ""')"
+            echo "build=$(echo "$s" | jq -r '.build')"
+            echo "about=$(echo "$s" | jq -r .about)"
+          } >> "$GITHUB_OUTPUT"
+          echo "released=$released" >> "$GITHUB_OUTPUT"
+
+      - name: The branch to update
+        env:
+          BASE: ${{ steps.plan.outputs.base }}
+        run: |
+          git init -q client
+          cd client
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git remote add kitten "https://github.com/$RELEASES_REPO.git"
+          # Whole history: a merge needs the merge base (a shallow clone can't merge upstream in).
+          git fetch -q origin "$BASE" 2>/dev/null || git fetch -q kitten "$BASE"
+          git checkout -q -B "auto/$SCENARIO" FETCH_HEAD
+          git log -1 --format='base: %h %s' | cut -c1-160
+
+      - name: Merge upstream, set android.lock
+        id: update
+        working-directory: client
+        env:
+          DESKTOP: ${{ steps.plan.outputs.desktop }}
+          UPSTREAM_REF: ${{ steps.plan.outputs.upstream_ref }}
+          EMISSARY_REF: ${{ steps.plan.outputs.emissary_ref }}
+          EMISSARY_UPSTREAM_REF: ${{ steps.plan.outputs.emissary_upstream_ref }}
+          REPORT: ${{ github.workspace }}/report.md
+        run: |
+          set +e
+          bash ../tools-src/.github/auto-update/update.sh
+          code=$?
+          set -e
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          {
+            echo
+            echo "_${{ steps.plan.outputs.about }}_"
+          } >> "$REPORT"
+          if [ "$code" = 2 ] || [ "$code" = 3 ]; then
+            echo "- **result: needs a person** (a conflict: the merge was not made; nothing built)" >> "$REPORT"
+            echo "::warning::$SCENARIO: a conflict, needs a person"
+          elif [ "$code" != 0 ]; then
+            echo "- **result: the update step failed (exit $code)**" >> "$REPORT"
+            exit "$code"
+          fi
+
+      - name: Compare with the update made by hand
+        if: steps.update.outputs.code == '0' && steps.plan.outputs.compare_with != ''
+        working-directory: client
+        env:
+          WITH: ${{ steps.plan.outputs.compare_with }}
+          WITH_EMISSARY: ${{ steps.plan.outputs.compare_emissary }}
+          REPORT: ${{ github.workspace }}/report.md
+        run: |
+          git fetch -q --depth 1 kitten "$WITH"
+          files=$(git diff --name-only FETCH_HEAD HEAD | tr '\n' ' ')
+          lockdiff=$(git diff FETCH_HEAD HEAD -- android.lock | grep '^[-+] ' | tr '\n' ' ')
+          git -C emissary fetch -q --depth 1 origin "$WITH_EMISSARY"
+          same=$([ "$(git -C emissary rev-parse HEAD^{tree})" = "$(git -C emissary rev-parse FETCH_HEAD^{tree})" ] && echo "the same files" || echo "DIFFERENT files")
+          {
+            echo
+            echo "### Compared with the release made by hand (${WITH::9})"
+            echo "- Brawl Online: files that differ: ${files:-none}"
+            echo "- android.lock: ${lockdiff:-the same}"
+            echo "- EmissaryRecomp: ${WITH_EMISSARY::9} and the automatic merge have $same"
+          } >> "$REPORT"
+          tail -5 "$REPORT"
+
+      - name: Push the merged branch
+        if: steps.update.outputs.code == '0'
+        working-directory: client
+        run: |
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/auto/$SCENARIO"
+          echo "- merged branch: auto/$SCENARIO" >> ../report.md
+
+      # ---- the build of what was merged (as android.yml builds a release, with the test app's identity) ----
+      - name: Free disk space
+        if: steps.update.outputs.code == '0' && steps.plan.outputs.build == 'true'
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+
+      - name: Submodules (Dolphin's, the game code)
+        if: steps.update.outputs.code == '0' && steps.plan.outputs.build == 'true'
+        working-directory: client
+        run: |
+          subs=$(git submodule status -- dolphin/Externals | awk '{print $2}' | grep -vE 'Externals/(Qt|FFmpeg-bin|wil)$')
+          git -c protocol.file.allow=always submodule update --init --recursive --jobs 8 -- $subs
+          git submodule update --init --recursive --depth 1 -- game-code
+
+      - uses: actions/setup-python@v5
+        if: steps.update.outputs.code == '0' && steps.plan.outputs.build == 'true'
+        with:
+          python-version: '3.12'
+
+      - name: Game plugin
+        if: steps.update.outputs.code == '0' && steps.plan.outputs.build == 'true'
+        working-directory: client
+        run: |
+          python3 tools/gamecode/setup_toolchain.py
+          sh game-code/build.sh
+          ls -l game-code/PPOnline/PPOnline.rel
+
+      - uses: actions/setup-node@v4
+        if: steps.update.outputs.code == '0' && steps.plan.outputs.build == 'true'
+        with:
+          node-version: '24'
+
+      - name: Launcher (type-checked) and its Android bundle
+        if: steps.update.outputs.code == '0' && steps.plan.outputs.build == 'true'
+        working-directory: client/launcher
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+          CI: ''
+          PPO_PLUGIN_PATH: ${{ github.workspace }}/client/game-code/PPOnline/PPOnline.rel
+        run: |
+          ../.github/scripts/stamp-version.sh "${{ steps.plan.outputs.desktop }}"
+          bash ../tools/rank-badges/fetch_badges.sh
+          npm ci --no-audit --no-fund --ignore-scripts
+          # The renderer and the Android code (the rest needs the desktop app's native modules).
+          npx tsc -p tsconfig.typecheck.json --noEmit 2>&1 | grep -E "src/(renderer|android)/" | grep error && exit 1 || true
+          npm run stage:plugin
+          npm run build:android
+          test -f release/android/index.html
+          echo "- launcher: type-checked (renderer, android), Android bundle built" >> ../../report.md
+
+      - uses: actions/setup-java@v4
+        if: steps.update.outputs.code == '0' && steps.plan.outputs.build == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: APK
+        if: steps.update.outputs.code == '0' && steps.plan.outputs.build == 'true'
+        env:
+          EMISSARY_UPDATE_REPO: ${{ github.repository }}
+          EMISSARY_PACK_FEED: https://api.github.com/repos/${{ env.RELEASES_REPO }}/releases?per_page=20
+          APP_VERSION: ${{ steps.plan.outputs.desktop }}
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;30.0.15729638' 'platforms;android-37.0' \
+            'platforms;android-35' 'build-tools;37.0.0' 'build-tools;35.0.0' 'cmake;3.31.6' > /dev/null
+          app=client/emissary/wiicompiled/android
+          mkdir -p "$app/native/jniLibs/arm64-v8a" "$app/native/assets"
+          rm -rf "$app/native/assets/launcher" "$app/native/assets/plugins"
+          cp -r client/launcher/release/android "$app/native/assets/launcher"
+          cp -r client/launcher/release/plugins "$app/native/assets/plugins"
+          sed -i "s/applicationId 'net.brawlonline.emissary'/applicationId 'net.brawlonline.emissary.mobiletest'/" "$app/app/build.gradle"
+          sed -i "0,/compileSdk /s//ndkVersion '30.0.15729638'\n    compileSdk /" "$app/app/build.gradle"
+          sed -i 's|<string name="app_name">BrawlOnline</string>|<string name="app_name">BrawlOnline test</string>|' \
+            "$app/app/src/main/res/values/strings.xml"
+          mkdir -p ~/.android && cp tools-src/tools/android-test/test.keystore ~/.android/debug.keystore
+          echo "sdk.dir=$ANDROID_HOME" > "$app/local.properties"
+          curl -fsSL -o gradle.zip https://services.gradle.org/distributions/gradle-9.6.1-bin.zip
+          unzip -q gradle.zip -d "$RUNNER_TEMP"
+          code=$(( ( $(date -u +%s) - $(date -u -d 2026-01-01 +%s) ) / 60 + 1000 ))
+          "$RUNNER_TEMP/gradle-9.6.1/bin/gradle" -p "$app" assembleRelease --no-daemon --console=plain \
+            -Pabis=arm64-v8a -PversionName="$APP_VERSION-auto" -PversionCode=$code \
+            -PbrawlOnlineDolphin="$GITHUB_WORKSPACE/client/dolphin/Source/Android" -PbrawlOnlineVersion=$APP_VERSION
+          mkdir -p out
+          cp "$app/app/build/outputs/apk/release/app-release.apk" "out/BrawlOnline-auto-$SCENARIO-arm64.apk"
+          unzip -tq out/*.apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/37* | head -1)/apksigner" verify out/*.apk
+          echo "- APK: built, $(du -h out/*.apk | cut -f1), versionCode $code" >> report.md
+
+      - name: Report
+        if: always()
+        run: |
+          mkdir -p out
+          cp report.md "out/report-$SCENARIO.md" 2>/dev/null || echo "no report" > "out/report-$SCENARIO.md"
+          cat "out/report-$SCENARIO.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: auto-${{ matrix.scenario }}
+          path: out/
+          retention-days: 7
+
+  smoke:
+    needs: update
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PKG: net.brawlonline.emissary.mobiletest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: auto-*
+          path: art
+          merge-multiple: true
+      - name: Anything to start?
+        id: any
+        run: |
+          ls -l art
+          if ls art/*.apk >/dev/null 2>&1; then echo "yes=true" >> "$GITHUB_OUTPUT"; else echo "yes=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Enable KVM
+        if: steps.any.outputs.yes == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: The last test app, to update from
+        if: steps.any.outputs.yes == 'true'
+        run: |
+          gh release download mobile-test --repo "$GITHUB_REPOSITORY" -p '*.apk' -O prev.apk || echo "none, fresh installs"
+      - name: Write the emulator script
+        if: steps.any.outputs.yes == 'true'
+        run: |
+          cat > smoke.sh <<'SH'
+          set -u
+          fail=0
+          start() { adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null; }
+          crashed() {
+            adb logcat -d -v time > "art/logcat-$1.txt"
+            grep -nE "FATAL EXCEPTION|Fatal signal|>>> $PKG|Process: $PKG|Abort message|Caused by" "art/logcat-$1.txt" | head -60
+            grep -qE "Process: $PKG|>>> $PKG" "art/logcat-$1.txt"
+          }
+          check() {
+            sleep 45
+            adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -2
+            if crashed "$1"; then echo "::error::$1: the app crashed"; echo "  - $1: CRASHED" >> art/smoke.md; fail=1
+            elif ! adb shell pidof "$PKG" >/dev/null; then echo "::error::$1: not running"; echo "  - $1: NOT RUNNING" >> art/smoke.md; fail=1
+            else echo "$1: running, no crash"; echo "  - $1: running, no crash" >> art/smoke.md; fi
+          }
+          for apk in art/*.apk; do
+            name=$(basename "$apk" .apk)
+            echo "- $name on an Android 14 emulator:" >> art/smoke.md
+            adb uninstall "$PKG" >/dev/null 2>&1 || true
+            if [ -f prev.apk ]; then
+              adb install -g prev.apk >/dev/null && start && sleep 30 && adb shell am force-stop "$PKG"
+              echo "  - over the last test app" >> art/smoke.md
+              adb install -r -g "$apk"
+            else
+              adb install -g "$apk"
+            fi
+            adb logcat -c; start; check "$name-first-start"
+            adb shell am force-stop "$PKG"; adb logcat -c; start; check "$name-second-start"
+          done
+          exit $fail
+          SH
+      - name: Start them in an emulator
+        if: steps.any.outputs.yes == 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disk-size: 6G
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash smoke.sh
+      - name: Publish the prerelease auto-test
+        if: always() && steps.any.outputs.yes == 'true'
+        run: |
+          {
+            echo "# Android auto-update test"
+            echo
+            for r in art/report-*.md; do cat "$r"; echo; done
+            echo "### Emulator"
+            cat art/smoke.md 2>/dev/null || echo "(did not run)"
+          } > art/REPORT.md
+          cat art/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          gh release delete auto-test -R "$GITHUB_REPOSITORY" -y --cleanup-tag || true
+          gh release create auto-test art/*.apk art/REPORT.md -R "$GITHUB_REPOSITORY" --prerelease \
+            --target "$GITHUB_SHA" --title "Android auto-update test" --notes-file art/REPORT.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke
+          path: |
+            art/logcat-*.txt
+            art/smoke.md
+            art/REPORT.md
+          retention-days: 7
