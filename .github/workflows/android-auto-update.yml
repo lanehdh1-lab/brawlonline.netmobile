@@ -20,6 +20,7 @@ on:
     paths:
       - .github/auto-update/**
       - .github/workflows/android-auto-update.yml
+      - tools/android-test/**
   workflow_dispatch:
 
 permissions:
