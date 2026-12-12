@@ -4,7 +4,7 @@
 #
 # Not a release build: no game code is needed. EmissaryRecomp's program is left out of the APK, as in a release, and
 # the app downloads its pack from KittenBrix/brawlonline.net's releases. The app is installed as its own app,
-# net.brawlonline.emissary.mobiletest ("BrawlOnline test"), beside the real one, and signed with
+# net.brawlonline.emissary.cartest ("BrawlOnline car test") on this branch, beside the real one, and signed with
 # tools/android-test/test.keystore (the release build type takes the debug key without EMISSARY_KEYSTORE), so each test
 # build installs over the one before. Native libraries stripped (the release build type, with the app's ndkVersion). Published as the fork's
 # prerelease `mobile-test-android-auto` (its own, beside the other test branches' `mobile-test`), which the app's own updater never takes (it reads android-v* tags only).
@@ -112,12 +112,12 @@ jobs:
           rm -rf "$app/native/assets/launcher" "$app/native/assets/plugins"
           cp -r client/launcher/release/android "$app/native/assets/launcher"
           mkdir -p "$app/native/assets/plugins" && cp plugins/PPOnline.rel plugins/PPOnline.json "$app/native/assets/plugins/"
-          sed -i "s/applicationId 'net.brawlonline.emissary'/applicationId 'net.brawlonline.emissary.mobiletest'/" "$app/app/build.gradle"
-          grep -q "net.brawlonline.emissary.mobiletest" "$app/app/build.gradle"
+          sed -i "s/applicationId 'net.brawlonline.emissary'/applicationId 'net.brawlonline.emissary.cartest'/" "$app/app/build.gradle"
+          grep -q "net.brawlonline.emissary.cartest" "$app/app/build.gradle"
           # The NDK the app strips its native libraries with (without it Gradle keeps them whole: a 363 MB APK).
           sed -i "0,/compileSdk /s//ndkVersion '30.0.15729638'\n    compileSdk /" "$app/app/build.gradle"
           grep -n "ndkVersion" "$app/app/build.gradle"
-          sed -i 's|<string name="app_name">BrawlOnline</string>|<string name="app_name">BrawlOnline test</string>|' \
+          sed -i 's|<string name="app_name">BrawlOnline</string>|<string name="app_name">BrawlOnline car test</string>|' \
             "$app/app/src/main/res/values/strings.xml"
           mkdir -p ~/.android && cp client/tools/android-test/test.keystore ~/.android/debug.keystore
           echo "sdk.dir=$ANDROID_HOME" > "$app/local.properties"
@@ -144,25 +144,32 @@ jobs:
 
       - name: Build
         env:
+          # The test key, given as the release key: the debug-key route (~/.android/debug.keystore) was not picked up, and
+          # each build came out with a new random key, so a test build would not install over the one before.
+          EMISSARY_KEYSTORE: ${{ github.workspace }}/client/tools/android-test/test.keystore
+          EMISSARY_KEYSTORE_PASSWORD: android
+          EMISSARY_KEY_ALIAS: androiddebugkey
           EMISSARY_UPDATE_REPO: ${{ github.repository }}
           EMISSARY_PACK_FEED: https://api.github.com/repos/${{ env.UPSTREAM }}/releases?per_page=20
         run: |
           code=$(( ( $(date -u +%s) - $(date -u -d 2026-01-01 +%s) ) / 60 + 1000 ))
           echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
           gradle -p emissary/wiicompiled/android assembleRelease --no-daemon --console=plain \
-            -Pabis=arm64-v8a -PversionName="$APP_VERSION-mobiletest" -PversionCode=$code \
+            -Pabis=arm64-v8a -PversionName="$APP_VERSION-cartest" -PversionCode=$code \
             -PbrawlOnlineDolphin="$GITHUB_WORKSPACE/client/dolphin/Source/Android" -PbrawlOnlineVersion=$APP_VERSION
           mkdir -p out
-          cp emissary/wiicompiled/android/app/build/outputs/apk/release/app-release.apk out/BrawlOnline-mobiletest-arm64.apk
+          cp emissary/wiicompiled/android/app/build/outputs/apk/release/app-release.apk out/BrawlOnline-cartest-arm64.apk
           ls -l out
 
       - name: Check the APK
         run: |
-          apk=out/BrawlOnline-mobiletest-arm64.apk
+          apk=out/BrawlOnline-cartest-arm64.apk
           unzip -tq "$apk"
           bt=$(ls -d "$ANDROID_HOME"/build-tools/37* | head -1)
           "$bt/aapt2" dump badging "$apk" | head -3
           "$bt/apksigner" verify --print-certs "$apk" | grep -i "SHA-256"
+          # Signed with tools/android-test/test.keystore, so the next test build installs over this one.
+          "$bt/apksigner" verify --print-certs "$apk" | grep -qi "8987eca6af02b7bda5dfad93513d56b5c9af60432e8721ef31c7a701d4f33ea5"
           unzip -l "$apk" | grep -E "assets/launcher/index.html|assets/plugins/PPOnline.rel|libdolphin.so"
           # Android Auto: the merged manifest keeps the game category and the car launcher entry.
           "$bt/aapt2" dump xmltree --file AndroidManifest.xml "$apk" > manifest.txt
@@ -174,10 +181,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete mobile-test-android-auto -R "$GITHUB_REPOSITORY" -y --cleanup-tag || true
-          gh release create mobile-test-android-auto out/BrawlOnline-mobiletest-arm64.apk -R "$GITHUB_REPOSITORY" --prerelease \
+          gh release create mobile-test-android-auto out/BrawlOnline-cartest-arm64.apk -R "$GITHUB_REPOSITORY" --prerelease \
             --target "$GITHUB_SHA" --title "Mobile test build (Android Auto)" \
             --notes "versionCode: $VERSION_CODE
-          app: net.brawlonline.emissary.mobiletest (BrawlOnline test), installs beside the real app
+          app: net.brawlonline.emissary.cartest (BrawlOnline car test), installs beside the real app and the other test app; signed with tools/android-test/test.keystore
           brawlOnline: $APP_VERSION
           launcher: $GITHUB_SHA ($GITHUB_REF_NAME)
           emissaryRecomp: $EMISSARY_SHA (android.lock)
