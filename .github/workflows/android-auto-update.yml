@@ -114,8 +114,13 @@ jobs:
           git log -1 --format='base: %h %s' | cut -c1-160
           # Another branch whose merges rerere learns from (a hand-made update not merged yet).
           if [ -n "$RERERE_FROM" ]; then
-            git fetch -q kitten "$RERERE_FROM:refs/remotes/kitten/$RERERE_FROM"
-            echo "RERERE_FROM=kitten/$RERERE_FROM" >> "$GITHUB_ENV"
+            # This fork's branch of that name, else KittenBrix's.
+            if git fetch -q origin "$RERERE_FROM:refs/remotes/origin/$RERERE_FROM" 2>/dev/null; then
+              echo "RERERE_FROM=origin/$RERERE_FROM" >> "$GITHUB_ENV"
+            else
+              git fetch -q kitten "$RERERE_FROM:refs/remotes/kitten/$RERERE_FROM"
+              echo "RERERE_FROM=kitten/$RERERE_FROM" >> "$GITHUB_ENV"
+            fi
           fi
 
       - name: Merge upstream, set android.lock

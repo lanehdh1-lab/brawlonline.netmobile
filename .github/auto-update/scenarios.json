@@ -22,11 +22,12 @@
     "build": false
   },
   {
-    "name": "live-from-0.2.45-update",
-    "about": "What the live robot does once the 0.2.45 update is main: today's desktop release (the feed) by its own commit onto KittenBrix's 0.2.45-update, built, started on an emulator, published as this fork's prerelease auto-test.",
+    "name": "live-0.2.46-learned",
+    "about": "Desktop 0.2.46 (the feed, by its own commit) onto KittenBrix's 0.2.45-update. Without help it stops on handle_dolphin_exit_code.messages.ts (the run before this one); with rerere learned from the one hand merge of 0.2.46 on this fork's android-0.2.46 branch it makes itself, then is built, started on an emulator and published as this fork's prerelease auto-test: a person resolves a conflict once, the robot does it from then on.",
     "base": "68954e11b5c06d0a3ba5756b5417763670665321",
     "desktop": "feed",
     "upstream_ref": "release",
-    "build": true
+    "build": true,
+    "rerere_from": "android-0.2.46"
   }
 ]
