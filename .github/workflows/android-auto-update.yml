@@ -216,6 +216,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       - name: APK
         if: steps.update.outputs.code == '0' && steps.plan.outputs.build == 'true'
@@ -240,9 +241,28 @@ jobs:
           curl -fsSL -o gradle.zip https://services.gradle.org/distributions/gradle-9.6.1-bin.zip
           unzip -q gradle.zip -d "$RUNNER_TEMP"
           code=$(( ( $(date -u +%s) - $(date -u -d 2026-01-01 +%s) ) / 60 + 1000 ))
-          "$RUNNER_TEMP/gradle-9.6.1/bin/gradle" -p "$app" assembleRelease --no-daemon --console=plain \
-            -Pabis=arm64-v8a -PversionName="$APP_VERSION-auto" -PversionCode=$code \
-            -PbrawlOnlineDolphin="$GITHUB_WORKSPACE/client/dolphin/Source/Android" -PbrawlOnlineVersion=$APP_VERSION
+          # Gradle's plugin and library downloads (Maven Central, Google, the plugin portal) sometimes fail for a while
+          # from GitHub's runners ("plugin ... was not found"): up to three tries, a minute apart, and the last one says
+          # which downloads failed.
+          for try in 1 2 3; do
+            extra=""
+            [ "$try" = 3 ] && extra="--info --refresh-dependencies"
+            if "$RUNNER_TEMP/gradle-9.6.1/bin/gradle" -p "$app" assembleRelease --no-daemon --console=plain $extra \
+              -Pabis=arm64-v8a -PversionName="$APP_VERSION-auto" -PversionCode=$code \
+              -PbrawlOnlineDolphin="$GITHUB_WORKSPACE/client/dolphin/Source/Android" -PbrawlOnlineVersion=$APP_VERSION \
+              > "$RUNNER_TEMP/gradle-$try.log" 2>&1; then
+              tail -n 20 "$RUNNER_TEMP/gradle-$try.log"
+              break
+            fi
+            echo "::warning::Gradle try $try failed"
+            grep -E "What went wrong|not found|Could not (GET|HEAD|resolve)|status code|timed out|Connection" "$RUNNER_TEMP/gradle-$try.log" | head -40 || true
+            tail -n 40 "$RUNNER_TEMP/gradle-$try.log"
+            if [ "$try" = 3 ]; then
+              echo "- APK: Gradle failed three times (downloads; see the job log)" >> report.md
+              exit 1
+            fi
+            sleep 60
+          done
           mkdir -p out
           cp "$app/app/build/outputs/apk/release/app-release.apk" "out/BrawlOnline-auto-$SCENARIO-arm64.apk"
           unzip -tq out/*.apk
