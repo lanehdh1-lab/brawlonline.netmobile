@@ -1,0 +1,165 @@
+# A test APK of the phone app: this branch's launcher (KittenBrix/brawlonline.net#1 on android-v0.2.44) and the app from
+# EmissaryRecomp's android-controller-configure branch (KittenBrix/EmissaryRecomp#3), the two pull requests together,
+# for trying them on a phone before they are merged.
+#
+# Not a release build: no game code is needed. EmissaryRecomp's program is left out of the APK, as in a release, and
+# the app downloads its pack from KittenBrix/brawlonline.net's releases. The app is installed as its own app,
+# net.brawlonline.emissary.mobiletest ("BrawlOnline test"), beside the real one, and signed with
+# tools/android-test/test.keystore (the release build type takes the debug key without EMISSARY_KEYSTORE), so each test
+# build installs over the one before. Native libraries stripped (the release build type, with the app's ndkVersion). Published as the fork's
+# prerelease `mobile-test`, which the app's own updater never takes (it reads android-v* tags only).
+name: android-test-build
+
+on:
+  push:
+    branches: [mobile-test-0.2.44]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-test-build
+  cancel-in-progress: true
+
+env:
+  APP_VERSION: '0.2.44'
+  EMISSARY_REPO: KittenBrix/EmissaryRecomp
+  EMISSARY_REF: android-controller-configure
+  UPSTREAM: KittenBrix/brawlonline.net
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: client
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+
+      - name: Dolphin's submodules
+        working-directory: client
+        run: |
+          subs=$(git submodule status -- dolphin/Externals | awk '{print $2}' | grep -vE 'Externals/(Qt|FFmpeg-bin|wil)$')
+          git -c protocol.file.allow=always submodule update --init --recursive --jobs 8 -- $subs
+          git submodule status -- dolphin/Externals | grep -c '^ ' | xargs echo "Dolphin submodules checked out:"
+
+      - name: Stamp version
+        run: |
+          git -C client fetch -q --depth 50 origin "$GITHUB_SHA" || true
+          bash client/.github/scripts/stamp-version.sh "$APP_VERSION"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Launcher bundle
+        working-directory: client/launcher
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+          CI: ''
+        run: |
+          bash ../tools/rank-badges/fetch_badges.sh
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm run build:android
+          test -f release/android/index.html
+
+      # The game plugin (PPOnline.rel and .json) from upstream's newest Android release: building it needs the game
+      # code toolchain, and a test of the launcher and the app does not change it.
+      - name: Game plugin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$UPSTREAM/releases?per_page=20" \
+            | jq -r '[.[] | select(.draft|not) | .assets[] | select(.name|test("-Android-arm64\\.apk$"))][0].browser_download_url')
+          echo "plugin from $url"
+          curl -fsSL -o upstream.apk "$url"
+          mkdir -p plugins
+          unzip -j -o upstream.apk 'assets/plugins/*' -d plugins
+          ls -l plugins
+          test -f plugins/PPOnline.rel && test -f plugins/PPOnline.json
+
+      - name: EmissaryRecomp's pull request branch
+        run: |
+          git init -q emissary
+          git -C emissary fetch -q --depth 1 "https://github.com/$EMISSARY_REPO" "$EMISSARY_REF"
+          git -C emissary checkout -q FETCH_HEAD
+          echo "EmissaryRecomp $EMISSARY_REPO $EMISSARY_REF at $(git -C emissary rev-parse --short HEAD)"
+          echo "EMISSARY_SHA=$(git -C emissary rev-parse HEAD)" >> "$GITHUB_ENV"
+          grep -q "android:configureControllers" emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherGame.java
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;30.0.15729638' 'platforms;android-37.0' \
+            'platforms;android-35' 'build-tools;37.0.0' 'build-tools;35.0.0' 'cmake;3.31.6' > /dev/null
+          ls "$ANDROID_HOME/ndk"
+
+      - name: Stage and identify the test app
+        run: |
+          app=emissary/wiicompiled/android
+          mkdir -p "$app/native/jniLibs/arm64-v8a" "$app/native/assets"
+          rm -rf "$app/native/assets/launcher" "$app/native/assets/plugins"
+          cp -r client/launcher/release/android "$app/native/assets/launcher"
+          mkdir -p "$app/native/assets/plugins" && cp plugins/PPOnline.rel plugins/PPOnline.json "$app/native/assets/plugins/"
+          sed -i "s/applicationId 'net.brawlonline.emissary'/applicationId 'net.brawlonline.emissary.mobiletest'/" "$app/app/build.gradle"
+          grep -q "net.brawlonline.emissary.mobiletest" "$app/app/build.gradle"
+          # The NDK the app strips its native libraries with (without it Gradle keeps them whole: a 363 MB APK).
+          sed -i "0,/compileSdk /s//ndkVersion '30.0.15729638'\n    compileSdk /" "$app/app/build.gradle"
+          grep -n "ndkVersion" "$app/app/build.gradle"
+          sed -i 's|<string name="app_name">BrawlOnline</string>|<string name="app_name">BrawlOnline test</string>|' \
+            "$app/app/src/main/res/values/strings.xml"
+          mkdir -p ~/.android && cp client/tools/android-test/test.keystore ~/.android/debug.keystore
+          echo "sdk.dir=$ANDROID_HOME" > "$app/local.properties"
+
+      - name: Gradle
+        run: |
+          curl -fsSL -o gradle.zip https://services.gradle.org/distributions/gradle-9.6.1-bin.zip
+          unzip -q gradle.zip -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-9.6.1/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        env:
+          EMISSARY_UPDATE_REPO: ${{ github.repository }}
+          EMISSARY_PACK_FEED: https://api.github.com/repos/${{ env.UPSTREAM }}/releases?per_page=20
+        run: |
+          code=$(( ( $(date -u +%s) - $(date -u -d 2026-01-01 +%s) ) / 60 + 1000 ))
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+          gradle -p emissary/wiicompiled/android assembleRelease --no-daemon --console=plain \
+            -Pabis=arm64-v8a -PversionName="$APP_VERSION-mobiletest" -PversionCode=$code \
+            -PbrawlOnlineDolphin="$GITHUB_WORKSPACE/client/dolphin/Source/Android" -PbrawlOnlineVersion=$APP_VERSION
+          mkdir -p out
+          cp emissary/wiicompiled/android/app/build/outputs/apk/release/app-release.apk out/BrawlOnline-mobiletest-arm64.apk
+          ls -l out
+
+      - name: Check the APK
+        run: |
+          apk=out/BrawlOnline-mobiletest-arm64.apk
+          unzip -tq "$apk"
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/37* | head -1)
+          "$bt/aapt2" dump badging "$apk" | head -3
+          "$bt/apksigner" verify --print-certs "$apk" | grep -i "SHA-256"
+          unzip -l "$apk" | grep -E "assets/launcher/index.html|assets/plugins/PPOnline.rel|libdolphin.so"
+
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete mobile-test -R "$GITHUB_REPOSITORY" -y --cleanup-tag || true
+          gh release create mobile-test out/BrawlOnline-mobiletest-arm64.apk -R "$GITHUB_REPOSITORY" --prerelease \
+            --target "$GITHUB_SHA" --title "Mobile test build" \
+            --notes "versionCode: $VERSION_CODE
+          app: net.brawlonline.emissary.mobiletest (BrawlOnline test), installs beside the real app
+          brawlOnline: $APP_VERSION
+          launcher: $GITHUB_SHA ($GITHUB_REF_NAME)
+          emissaryRecomp: $EMISSARY_SHA ($EMISSARY_REF)"
