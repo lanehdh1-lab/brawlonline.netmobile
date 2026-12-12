@@ -7,7 +7,7 @@
 # net.brawlonline.emissary.mobiletest ("BrawlOnline test"), beside the real one, and signed with
 # tools/android-test/test.keystore (the release build type takes the debug key without EMISSARY_KEYSTORE), so each test
 # build installs over the one before. Native libraries stripped (the release build type, with the app's ndkVersion). Published as the fork's
-# prerelease `mobile-test`, which the app's own updater never takes (it reads android-v* tags only).
+# prerelease `mobile-test-android-auto` (its own, beside the other test branches' `mobile-test`), which the app's own updater never takes (it reads android-v* tags only).
 name: android-test-build
 
 on:
@@ -19,7 +19,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-test-build
+  group: android-test-build-android-auto
   cancel-in-progress: true
 
 env:
@@ -173,9 +173,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete mobile-test -R "$GITHUB_REPOSITORY" -y --cleanup-tag || true
-          gh release create mobile-test out/BrawlOnline-mobiletest-arm64.apk -R "$GITHUB_REPOSITORY" --prerelease \
-            --target "$GITHUB_SHA" --title "Mobile test build" \
+          gh release delete mobile-test-android-auto -R "$GITHUB_REPOSITORY" -y --cleanup-tag || true
+          gh release create mobile-test-android-auto out/BrawlOnline-mobiletest-arm64.apk -R "$GITHUB_REPOSITORY" --prerelease \
+            --target "$GITHUB_SHA" --title "Mobile test build (Android Auto)" \
             --notes "versionCode: $VERSION_CODE
           app: net.brawlonline.emissary.mobiletest (BrawlOnline test), installs beside the real app
           brawlOnline: $APP_VERSION
