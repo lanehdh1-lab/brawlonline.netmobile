@@ -138,8 +138,7 @@ jobs:
           shopt -s nullglob
           for p in client/.github/android-patches/*.patch; do echo "applying $p"; git -C emissary apply --whitespace=nowarn "$(pwd)/$p"; done
           grep -q "requestFastDisplay" emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/GameActivity.java
-          # 0001-stock-icons.patch is KittenBrix/EmissaryRecomp android-stock-icons (1073936): drop it once android.lock's
-          # commit has it, or applying it twice fails here.
+          # Stock icons (KittenBrix/EmissaryRecomp 1073936) are in android.lock's commit now.
           test -f emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/StockIcons.java
 
       - uses: actions/setup-java@v4
