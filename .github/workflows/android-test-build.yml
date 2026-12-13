@@ -1,7 +1,8 @@
 # A test APK of the phone app: KittenBrix/brawlonline.net's main (Brawl Online 0.2.46, the phone layout,
 # the controller menu's Configure) with the Android auto-release robot merged in, and EmissaryRecomp's
 # android-controller-fixes-0.2.45 (every common controller in Dolphin: Mayflash adapters on either switch setting, the
-# adapter's four ports, numbered-button pads, controllers connected mid-game; the app's desktop-ahead update check),
+# adapter's four ports, numbered-button pads, controllers connected mid-game; the app's desktop-ahead update check)
+# with kalomaze's EmissaryRecomp v0.7.21 merged in and its packs updated by themselves (branch android-emissary-0.7.21),
 # the commit android.lock names. Before any of it goes to main.
 #
 # Not a release build: no game code is needed. EmissaryRecomp's program is left out of the APK, as in a release, and
@@ -207,7 +208,7 @@ jobs:
           app: net.brawlonline.emissary.test (BrawlOnline test), signed with the test key: installs beside the real app and over every test build from now on
           brawlOnline: $APP_VERSION
           launcher: $GITHUB_SHA ($GITHUB_REF_NAME)
-          emissaryRecomp: $EMISSARY_SHA (android.lock: android-controller-fixes-0.2.45)
+          emissaryRecomp: $EMISSARY_SHA (android.lock: KittenBrix master with kalomaze's v0.7.21 merged in, branch android-emissary-0.7.21)
           androidAuto: a game on the car screen while parked (Android 15+, Android Auto developer settings > Unknown sources)
 
           To test: a Mayflash adapter on Wii U and on PC, a controller in adapter ports 2-4, an Xbox / PlayStation / Switch
