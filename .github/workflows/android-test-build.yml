@@ -100,6 +100,13 @@ jobs:
           grep -q "askAdapterPermission" emissary/wiicompiled/android/dolphin-host/src/main/java/net/brawlonline/emissary/dolphin/DolphinGamepad.java
           grep -q "DESKTOP_FEED" emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/AppUpdate.java
 
+      # Fixes for EmissaryRecomp carried here (.github/android-patches) until they are in android.lock's commit.
+      - name: EmissaryRecomp patches
+        run: |
+          shopt -s nullglob
+          for p in client/.github/android-patches/*.patch; do echo "applying $p"; git -C emissary apply --whitespace=nowarn "$(pwd)/$p"; done
+          grep -q "requestFastDisplay" emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/GameActivity.java
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
