@@ -101,6 +101,37 @@ jobs:
           grep -q "askAdapterPermission" emissary/wiicompiled/android/dolphin-host/src/main/java/net/brawlonline/emissary/dolphin/DolphinGamepad.java
           grep -q "DESKTOP_FEED" emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/AppUpdate.java
 
+      # The Emissary pack (the recompiled game) for exactly android.lock's EmissaryRecomp commit, from the KittenBrix
+      # release android.yml built it in (a prerelease counts): building one needs the game code, which only
+      # KittenBrix/brawlonline.net has. Published with this test build and read from here by the test app
+      # (EMISSARY_PACK_PRERELEASES), so a tester never plays an older pack than the build's own runtime. No matching
+      # pack: the build stops (run KittenBrix's Android workflow on the branch with this android.lock first).
+      - name: Emissary pack for android.lock's commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p pack
+          found=""
+          for tag in $(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$UPSTREAM/releases?per_page=30" \
+              | jq -r '.[] | select(.draft|not) | select([.assets[].name] | index("manifest-android.json")) | .tag_name'); do
+            base="https://github.com/$UPSTREAM/releases/download/$tag"
+            commit=$(curl -fsSL "$base/manifest-android.json" | jq -r '.commit // empty')
+            if [[ $commit == "$EMISSARY_SHA" ]]; then found=$tag; break; fi
+          done
+          [[ -n $found ]] || { echo "::error::no $UPSTREAM release has an Emissary pack built from ${EMISSARY_SHA::9}"; exit 1; }
+          base="https://github.com/$UPSTREAM/releases/download/$found"
+          curl -fsSL -o pack/manifest-android.json "$base/manifest-android.json"
+          curl -fsSL -o pack/upstream-SHA256SUMS "$base/SHA256SUMS"
+          zip=$(grep -oE 'EmissaryRecomp-v[0-9.]+-Android-arm64\.zip' pack/upstream-SHA256SUMS | head -1)
+          curl -fsSL -o "pack/$zip" "$base/$zip"
+          (cd pack && grep " \*\?$zip\$" upstream-SHA256SUMS | sha256sum -c -)
+          unzip -tq "pack/$zip"
+          unzip -l "pack/$zip" | grep -q "lib/libmain.so"
+          cat pack/manifest-android.json
+          echo "PACK_ZIP=$zip" >> "$GITHUB_ENV"
+          echo "PACK_FROM=$found" >> "$GITHUB_ENV"
+          echo "PACK_VERSION=$(jq -r .version pack/manifest-android.json)" >> "$GITHUB_ENV"
+
       # Fixes for EmissaryRecomp carried here (.github/android-patches) until they are in android.lock's commit.
       - name: EmissaryRecomp patches
         run: |
@@ -167,7 +198,11 @@ jobs:
           EMISSARY_KEYSTORE_PASSWORD: android
           EMISSARY_KEY_ALIAS: androiddebugkey
           EMISSARY_UPDATE_REPO: ${{ github.repository }}
-          EMISSARY_PACK_FEED: https://api.github.com/repos/${{ env.UPSTREAM }}/releases?per_page=20
+          # The test app's pack: the one published with it (the step above), read from this repository's releases.
+          EMISSARY_PACK_FEED: https://api.github.com/repos/${{ github.repository }}/releases?per_page=20
+          EMISSARY_PACK_PRERELEASES: 'true'
+          # User/Logs/perf.txt and the runtime's fps log while the game runs (PerfMonitor), in Download logs.
+          EMISSARY_PERF_LOG: 'true'
         run: |
           code=$(( ( $(date -u +%s) - $(date -u -d 2026-01-01 +%s) ) / 60 + 1000 ))
           echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
@@ -202,13 +237,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete mobile-test-android-auto -R "$GITHUB_REPOSITORY" -y --cleanup-tag || true
-          gh release create mobile-test-android-auto out/BrawlOnline-mobiletest-arm64.apk -R "$GITHUB_REPOSITORY" --prerelease \
+          cp "pack/$PACK_ZIP" pack/manifest-android.json out/
+          (cd out && sha256sum BrawlOnline-mobiletest-arm64.apk "$PACK_ZIP" > SHA256SUMS && cat SHA256SUMS)
+          gh release create mobile-test-android-auto out/BrawlOnline-mobiletest-arm64.apk "out/$PACK_ZIP" out/manifest-android.json \
+            out/SHA256SUMS -R "$GITHUB_REPOSITORY" --prerelease \
             --target "$GITHUB_SHA" --title "Mobile test build (Android Auto)" \
             --notes "versionCode: $VERSION_CODE
           app: net.brawlonline.emissary.test (BrawlOnline test), signed with the test key: installs beside the real app and over every test build from now on
           brawlOnline: $APP_VERSION
           launcher: $GITHUB_SHA ($GITHUB_REF_NAME)
-          emissaryRecomp: $EMISSARY_SHA (android.lock: KittenBrix master with kalomaze's v0.7.21 merged in, branch android-emissary-0.7.21)
+          emissaryRecomp: $EMISSARY_SHA (android.lock: KittenBrix/EmissaryRecomp emissary-0.7.21-android)
+          emissaryPack: $PACK_VERSION ($PACK_ZIP, built from the same commit, from $UPSTREAM $PACK_FROM): the test app downloads this one
+          perfLog: on (Download logs carries emissary-recomp/Logs/perf.txt and the runtime's pacing lines)
           androidAuto: a game on the car screen while parked (Android 15+, Android Auto developer settings > Unknown sources)
 
           To test: a Mayflash adapter on Wii U and on PC, a controller in adapter ports 2-4, an Xbox / PlayStation / Switch
