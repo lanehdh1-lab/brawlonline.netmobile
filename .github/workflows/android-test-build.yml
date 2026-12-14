@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  APP_VERSION: '0.2.47'
+  # APP_VERSION: android.lock's appVersion (the desktop release this build matches), set by the "Version" step.
   UPSTREAM: KittenBrix/brawlonline.net
 
 jobs:
@@ -52,6 +52,13 @@ jobs:
           subs=$(git submodule status -- dolphin/Externals | awk '{print $2}' | grep -vE 'Externals/(Qt|FFmpeg-bin|wil)$')
           git -c protocol.file.allow=always submodule update --init --recursive --jobs 8 -- $subs
           git submodule status -- dolphin/Externals | grep -c '^ ' | xargs echo "Dolphin submodules checked out:"
+
+      - name: Version
+        run: |
+          v=$(jq -er .appVersion client/android.lock)
+          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::android.lock appVersion '$v'"; exit 1; }
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "Brawl Online $v"
 
       - name: Stamp version
         run: |
@@ -167,7 +174,7 @@ jobs:
           # The NDK the app strips its native libraries with (without it Gradle keeps them whole: a 363 MB APK).
           sed -i "0,/compileSdk /s//ndkVersion '30.0.15729638'\n    compileSdk /" "$app/app/build.gradle"
           grep -n "ndkVersion" "$app/app/build.gradle"
-          sed -i 's|<string name="app_name">BrawlOnline</string>|<string name="app_name">BrawlOnline test</string>|' \
+          sed -i 's|<string name="app_name">[^<]*</string>|<string name="app_name">Brawl Online test</string>|' \
             "$app/app/src/main/res/values/strings.xml"
           mkdir -p ~/.android && cp client/tools/android-test/test.keystore ~/.android/debug.keystore
           echo "sdk.dir=$ANDROID_HOME" > "$app/local.properties"
@@ -200,6 +207,8 @@ jobs:
           EMISSARY_KEYSTORE_PASSWORD: android
           EMISSARY_KEY_ALIAS: androiddebugkey
           EMISSARY_UPDATE_REPO: ${{ github.repository }}
+          # The update button and the app's own check read this test release (its notes' versionCode), not releases.
+          EMISSARY_UPDATE_TEST_TAG: mobile-test-android-auto
           # The test app's pack: the one published with it (the step above), read from this repository's releases.
           EMISSARY_PACK_FEED: https://api.github.com/repos/${{ github.repository }}/releases?per_page=20
           EMISSARY_PACK_PRERELEASES: 'true'
@@ -245,7 +254,7 @@ jobs:
             out/SHA256SUMS -R "$GITHUB_REPOSITORY" --prerelease \
             --target "$GITHUB_SHA" --title "Mobile test build (Android Auto)" \
             --notes "versionCode: $VERSION_CODE
-          app: net.brawlonline.emissary.test (BrawlOnline test), signed with the test key: installs beside the real app and over every test build from now on
+          app: net.brawlonline.emissary.test (Brawl Online test), signed with the test key: installs beside the real app and over every test build from now on
           brawlOnline: $APP_VERSION
           launcher: $GITHUB_SHA ($GITHUB_REF_NAME)
           emissaryRecomp: $EMISSARY_SHA (android.lock: KittenBrix/EmissaryRecomp emissary-0.7.21-android)
