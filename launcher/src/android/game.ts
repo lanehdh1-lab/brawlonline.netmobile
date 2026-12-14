@@ -54,6 +54,8 @@ async function writeComm(comm: ReplayCommunication): Promise<void> {
 /** The playback (EmissaryRecomp's playback on the desktop): the app's game, playing what `comm` says. */
 export const playback = {
   isOpen: () => commPath !== null && gameRunning(),
+  /** The open (or last) playback's comm file: the highlight recorder follows its status (highlights.ts). */
+  commFile: () => commPath,
   async launch(comm: ReplayCommunication): Promise<void> {
     if (this.isOpen()) {
       await writeComm(comm);

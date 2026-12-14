@@ -3,16 +3,17 @@
 // (replays/highlights/analyze_replay.ts) runs in the page, one replay at a time with a pause between two, and what it
 // found is kept in a JSON file in the launcher's folder, by the replay's path, size and time, the detector's version
 // and what was looked for. Playing them is the app's playback (game.ts), as the desktop's playHighlights asks its
-// playback Dolphin. Rendering them to video needs the desktop's render Dolphin.
+// playback Dolphin. Saving them as a video records the screen while they play (below: test build).
 import { clipButtonsAt } from "../common/clip_hotkey";
 import { ipc_playHighlights, ipc_renderHighlights } from "../dolphin/ipc";
+import type { RenderJobInfo } from "../dolphin/types";
 import type { AnalyzeOptions } from "../replays/highlights/analyze_replay";
 import { analyzeReplay } from "../replays/highlights/analyze_replay";
 import { DETECTOR_VERSION } from "../replays/highlights/detect_highlights";
 import type { GameHighlights, ReplayHighlights } from "../replays/highlights/types";
 import { ipc_allHighlightsEvent, ipc_getAllHighlights, ipc_getReplayHighlights } from "../replays/ipc";
 import { readReplayHeader } from "../replays/replay_format";
-import { ipcRenderer } from "./electron_shim";
+import { callApp, ipcRenderer } from "./electron_shim";
 import { appPaths, playback } from "./game";
 import { readFile, rename, stat, writeFile } from "./modules/fs";
 import { replayFiles } from "./replays";
@@ -185,6 +186,40 @@ ipc_playHighlights.main!.handle(async ({ items, commandId, list, updateOnly }) =
   return { status: "playing" as const, release: null, skipped: 0 };
 });
 
-ipc_renderHighlights.main!.handle(async () => {
-  throw new Error("Saving highlights as videos needs the desktop launcher: a phone has no render Dolphin.");
+// Saving them as a video (test build): no render Dolphin on a phone, so the app records the screen while the game plays
+// them (EmissaryRecomp's HighlightRecorder.java: Android asks to allow the capture, the video is one MP4 in Movies/Brawl
+// Online, video only), in the order the list gives them (on a phone, the order they were ticked).
+ipc_renderHighlights.main!.handle(async ({ request }) => {
+  if (!request.items.length) throw new Error("Pick the highlights to save first.");
+  const name = request.names.length === 1 || request.combo ? request.names[0] : "Brawl Online highlights";
+  await callApp("android:recordHighlights", { name });
+  const commandId = `record-${Date.now().toString(16)}`;
+  try {
+    // Whole matches (the replays list's Render to video) play as a queue.
+    await playback.launch(
+      request.wholeMatch
+        ? ({ mode: "queue", queue: request.items.map((i) => ({ path: i.path })), commandId } as any)
+        : ({ mode: "highlights", queue: request.items, commandId } as any),
+    );
+  } catch (err) {
+    await callApp("android:recordCancel", {}).catch(() => undefined);
+    throw err;
+  }
+  const comm = playback.commFile();
+  if (comm) await callApp("android:recordComm", { comm });
+  const job: RenderJobInfo = {
+    jobId: commandId,
+    name,
+    output: "Movies/Brawl Online",
+    paths: [...new Set(request.items.map((i) => i.path))],
+    wholeMatch: !!request.wholeMatch,
+    clips: request.items.length,
+    clip: 0,
+    music: false,
+    resolution: 1080,
+    release: null,
+    state: "rendering",
+    progress: 0,
+  };
+  return { status: "queued" as const, jobs: [job] };
 });
