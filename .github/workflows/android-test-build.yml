@@ -8,8 +8,8 @@
 # Not a release: published as the fork's prerelease `mobile-test-suggestions`, which only the test app reads for its
 # updates (EMISSARY_UPDATE_TEST_TAG); the real app reads android-v* releases, so none of this is on the 0.2.48x update
 # path. Signed with tools/android-test/test.keystore, so it installs over every earlier test build and beside the real
-# app. The Emissary pack (the recompiled game) for android.lock's commit comes from a KittenBrix release, or from the
-# fork's prerelease `mobile-test-suggestions-pack` (a KittenBrix Android workflow run's artifact, uploaded there).
+# app. The Emissary pack (the recompiled game) for android.lock's commit comes from the KittenBrix Android run that built
+# it (PACK_RUN's artifact, published nowhere) or a KittenBrix release.
 name: android-test-build
 
 on:
@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: android-test-build-suggestions
@@ -29,6 +30,9 @@ env:
   SYMBOLS: BrawlOnline-test-suggestions-native-symbols.zip
   # APP_VERSION: android.lock's appVersion (the desktop release this build matches), set by the "Version" step.
   UPSTREAM: KittenBrix/brawlonline.net
+  # The KittenBrix Android run (workflow_dispatch on branch android-0.7.23-test, Publish off) that built the v0.7.23
+  # pack for android.lock's EmissaryRecomp commit.
+  PACK_RUN: '49389172507'
 
 jobs:
   apk:
@@ -118,11 +122,21 @@ jobs:
         run: |
           mkdir -p pack
           found=""
-          # First the fork's staging prerelease (a KittenBrix workflow run's artifact uploaded there), then KittenBrix's.
-          base="https://github.com/$GITHUB_REPOSITORY/releases/download/mobile-test-suggestions-pack"
-          if [[ $(curl -fsSL "$base/manifest-android.json" 2>/dev/null | jq -r '.commit // empty') == "$EMISSARY_SHA" ]]; then
-            found=mobile-test-suggestions-pack
-            PACK_BASE=$base
+          # First the KittenBrix Android run that built android.lock's commit's pack (PACK_RUN: its "apk" artifact, kept
+          # 7 days; the run published nothing), then KittenBrix's releases.
+          if [[ -n $PACK_RUN ]]; then
+            id=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$UPSTREAM/actions/runs/$PACK_RUN/artifacts" \
+              | jq -r '.artifacts[] | select(.name=="apk" and (.expired|not)) | .id' | head -1)
+            if [[ -n $id ]]; then
+              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -o run-apk.zip "https://api.github.com/repos/$UPSTREAM/actions/artifacts/$id/zip"
+              mkdir -p run-pack && unzip -q -o run-apk.zip 'EmissaryRecomp-v*-Android-arm64.zip' manifest-android.json -d run-pack
+              if [[ $(jq -r '.commit // empty' run-pack/manifest-android.json) == "$EMISSARY_SHA" ]]; then
+                found="$UPSTREAM Android run $PACK_RUN"
+                cp run-pack/manifest-android.json pack/
+                zip=$(cd run-pack && ls EmissaryRecomp-v*-Android-arm64.zip)
+                cp "run-pack/$zip" "pack/$zip"
+              fi
+            fi
           fi
           [[ -n $found ]] || for tag in $(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$UPSTREAM/releases?per_page=30" \
               | jq -r '.[] | select(.draft|not) | select([.assets[].name] | index("manifest-android.json")) | .tag_name'); do
@@ -130,13 +144,15 @@ jobs:
             commit=$(curl -fsSL "$base/manifest-android.json" | jq -r '.commit // empty')
             if [[ $commit == "$EMISSARY_SHA" ]]; then found=$tag; PACK_BASE=$base; break; fi
           done
-          [[ -n $found ]] || { echo "::error::no release has an Emissary pack built from ${EMISSARY_SHA::9}"; exit 1; }
-          base=$PACK_BASE
-          curl -fsSL -o pack/manifest-android.json "$base/manifest-android.json"
-          curl -fsSL -o pack/upstream-SHA256SUMS "$base/SHA256SUMS"
-          zip=$(grep -oE 'EmissaryRecomp-v[0-9.]+-Android-arm64\.zip' pack/upstream-SHA256SUMS | head -1)
-          curl -fsSL -o "pack/$zip" "$base/$zip"
-          (cd pack && grep " \*\?$zip\$" upstream-SHA256SUMS | sha256sum -c -)
+          [[ -n $found ]] || { echo "::error::no run or release has an Emissary pack built from ${EMISSARY_SHA::9}"; exit 1; }
+          if [[ -n ${PACK_BASE:-} ]]; then
+            base=$PACK_BASE
+            curl -fsSL -o pack/manifest-android.json "$base/manifest-android.json"
+            curl -fsSL -o pack/upstream-SHA256SUMS "$base/SHA256SUMS"
+            zip=$(grep -oE 'EmissaryRecomp-v[0-9.]+-Android-arm64\.zip' pack/upstream-SHA256SUMS | head -1)
+            curl -fsSL -o "pack/$zip" "$base/$zip"
+            (cd pack && grep " \*\?$zip\$" upstream-SHA256SUMS | sha256sum -c -)
+          fi
           jq -e '.version == "v0.7.23"' pack/manifest-android.json
           unzip -tq "pack/$zip"
           unzip -l "pack/$zip" | grep -q "lib/libmain.so"
