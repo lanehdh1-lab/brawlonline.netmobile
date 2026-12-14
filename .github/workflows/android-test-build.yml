@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  APP_VERSION: '0.2.46'
+  APP_VERSION: '0.2.47'
   UPSTREAM: KittenBrix/brawlonline.net
 
 jobs:
