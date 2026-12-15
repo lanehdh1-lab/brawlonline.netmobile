@@ -287,7 +287,7 @@ jobs:
           symbols: $SYMBOLS (libdolphin.so and the other native libraries before stripping, for crash reports)
 
           To test: the bell menu (bottom left: friend requests, invites and unread messages, one row per player, its
-          on/off switch) and notifications with the app in the background (the "Brawl Online: online" notification keeps
+          on/off switch) and notifications with the app in the background (the Brawl Online: online notification keeps
           it connected while on); Replays > Highlights: tick clips in the order wanted, Save as video: Dolphin renders
           only the clips, with sound, into Movies/Brawl Online; Games > Add game (an ISO, RVZ, WBFS...), then the green
           Games button at the bottom with the Mods list open, and a tap on a game to play it offline."
