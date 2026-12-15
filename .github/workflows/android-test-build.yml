@@ -32,7 +32,7 @@ env:
   UPSTREAM: KittenBrix/brawlonline.net
   # The KittenBrix Android run (workflow_dispatch on branch android-0.7.23-test, Publish off) that built the v0.7.23
   # pack for android.lock's EmissaryRecomp commit.
-  PACK_RUN: '49534242043'
+  PACK_RUN: '49607690377'
 
 jobs:
   apk:
