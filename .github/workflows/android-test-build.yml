@@ -32,7 +32,7 @@ env:
   UPSTREAM: KittenBrix/brawlonline.net
   # The KittenBrix Android run (workflow_dispatch on branch android-0.7.23-test, Publish off) that built the v0.7.23
   # pack for android.lock's EmissaryRecomp commit.
-  PACK_RUN: '49389172507'
+  PACK_RUN: '49534242043'
 
 jobs:
   apk:
@@ -290,4 +290,6 @@ jobs:
           on/off switch) and notifications with the app in the background (the Brawl Online: online notification keeps
           it connected while on); Replays > Highlights: tick clips in the order wanted, Save as video: Dolphin renders
           only the clips, with sound, into Movies/Brawl Online; Games > Add game (an ISO, RVZ, WBFS...), then the green
-          Games button at the bottom with the Mods list open, and a tap on a game to play it offline."
+          Games button at the bottom with the Mods list open, and a tap on a game to play it offline; in a replay, a tap
+          shows the bottom bar, a double tap on the left or right side jumps 10 s, and its buttons work by touch; the
+          Mods list without added games; a replay row narrow enough that its buttons go under the players."
