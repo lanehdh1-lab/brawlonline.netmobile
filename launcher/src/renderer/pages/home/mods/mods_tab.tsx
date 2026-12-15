@@ -96,7 +96,7 @@ function missingText(missing: MissingGame): string {
 }
 
 /** Home > Other Games: the games, mods and the room, from the main process's ModsManager. */
-export const ModsTab = React.memo(function ModsTab() {
+export const ModsTab = React.memo(function ModsTab({ listOnly = false }: { listOnly?: boolean }) {
   const { modsService, backendService } = useServices();
   const currentUser = useAccount((store) => store.user);
   const userData = useAccount((store) => store.userData);
@@ -811,6 +811,8 @@ export const ModsTab = React.memo(function ModsTab() {
         }}
         games={games}
         initialGame={initialGame}
+        listOnly={listOnly}
+        onOpenGame={listOnly ? (item) => navigate("/main/other-games", { state: { game: item.key } }) : undefined}
         starting={starting}
         onPlayOffline={(item) => void playOffline(item)}
         onDownload={(item) => void downloadGame(item)}

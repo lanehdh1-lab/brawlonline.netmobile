@@ -15,10 +15,12 @@ import {
 } from "../dolphin/ipc";
 import type { RenderJob } from "../dolphin/render_queue";
 import { RenderQueue } from "../dolphin/render_queue";
+import { ROOM_WATCH_FOLDER } from "../dolphin/room_watch_files";
 import { DolphinEventType } from "../dolphin/types";
 import type { AnalyzeOptions } from "../replays/highlights/analyze_replay";
 import { analyzeReplay } from "../replays/highlights/analyze_replay";
 import { DETECTOR_VERSION } from "../replays/highlights/detect_highlights";
+import { ManualClips } from "../replays/highlights/manual_clips";
 import { matchFrames } from "../replays/highlights/match_frames";
 import type { GameHighlights, HighlightPlayItem, ReplayHighlights } from "../replays/highlights/types";
 import { ipc_allHighlightsEvent, ipc_getAllHighlights, ipc_getReplayHighlights } from "../replays/ipc";
@@ -273,3 +275,24 @@ ipc_cancelRender.main!.handle(async ({ jobId }) => {
 });
 
 ipc_getRenderJobs.main!.handle(async () => ({ jobs: renders().jobs() }));
+
+// The seek bar's Clip, then "Save as highlight" (test build): as on the desktop (replays/setup.ts), the game lists the
+// clip in its status (`savedClips`) and it is kept in the settings: Replays > Highlights > Manual Clips. The status
+// is read while a playback is open.
+const CLIP_STATUS_MS = 1500;
+const manualClips = new ManualClips({
+  clips: () => settings().manualClips ?? [],
+  save: (clips) => window.electron.settings.updateSettings([{ key: "manualClips", value: clips }]),
+  spectateDir: () => `${appPaths().data}/User/Spectate`,
+  roomWatchDir: () => `${appPaths().online}/${ROOM_WATCH_FOLDER}`,
+  replayDir: () => settings().rootSlpPath || appPaths().replays,
+});
+setInterval(() => {
+  if (!playback.isOpen()) {
+    return;
+  }
+  void playback
+    .status()
+    .then((status) => status && manualClips.onStatus(status))
+    .catch((err) => console.warn("[android] playback status:", err));
+}, CLIP_STATUS_MS);
