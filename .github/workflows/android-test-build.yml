@@ -305,4 +305,9 @@ jobs:
           only the clips, with sound, into Movies/Brawl Online; Games > Add game (an ISO, RVZ, WBFS...), then the green
           Games button at the bottom with the Mods list open, and a tap on a game to play it offline; in a replay, a tap
           shows the bottom bar, a double tap on the left or right side jumps 10 s, and its buttons work by touch; the
-          Mods list without added games; a replay row narrow enough that its buttons go under the players."
+          Mods list without added games; a replay row narrow enough that its buttons go under the players.
+
+          Build 4: in a replay, the green Clip (the 20 s before, as on the desktop), then Save as highlight: it shows in
+          Replays > Highlights > Manual Clips; the Mods button at the bottom opens the games list over any page; held
+          sideways, the left menu always open, the right column's friends with their names and its Mods button, the
+          games list's Mods and Games switch, and every page scrolling to its end."
