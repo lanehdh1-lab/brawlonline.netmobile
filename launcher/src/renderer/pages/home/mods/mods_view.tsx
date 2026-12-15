@@ -247,6 +247,8 @@ export const ModsView = (props: ModsViewProps) => {
   // The games the player added on a phone (test build; android/other_games.ts): the chat bar's green Games button
   // shows them in the list, each played offline with a tap.
   const offlineItems = useMemo(() => items.filter((i) => i.build?.id.startsWith("phone:")), [items]);
+  // The Mods list without them: each in its own list.
+  const modItems = useMemo(() => items.filter((i) => !i.build?.id.startsWith("phone:")), [items]);
   const offlineShown = useOfflineGamesShown() && phone && offlineItems.length > 0;
   useEffect(() => setOfflineGameCount(phone ? offlineItems.length : 0), [phone, offlineItems.length]);
   useEffect(() => {
@@ -340,7 +342,7 @@ export const ModsView = (props: ModsViewProps) => {
   const renderRail = (place: { open: boolean; over?: boolean }) => (
     <GamesRail
       {...place}
-      items={offlineShown ? offlineItems : items}
+      items={phone ? (offlineShown ? offlineItems : modItems) : items}
       pickedKey={picked?.key ?? null}
       coversUrl={coversUrl}
       order={order}
