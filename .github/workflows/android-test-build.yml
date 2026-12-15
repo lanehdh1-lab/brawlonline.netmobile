@@ -156,6 +156,19 @@ jobs:
           jq -e '.version == "v0.7.23"' pack/manifest-android.json
           unzip -tq "pack/$zip"
           unzip -l "pack/$zip" | grep -q "lib/libmain.so"
+          # The pack rebuilt with this branch's core (the replay overlay's touch controls) keeps EmissaryRecomp's version,
+          # core version and commit, so a phone with the v0.7.23 pack would keep it: its commit gets the core's run
+          # added, in the release's manifest and the pack's own (the app compares the two), so phones take it once.
+          if [[ -n ${PACK_RUN:-} && $found == *"run $PACK_RUN"* ]]; then
+            label="$EMISSARY_SHA+run$PACK_RUN"
+            jq --arg c "$label" '.commit = $c' pack/manifest-android.json > pack/m.json && mv pack/m.json pack/manifest-android.json
+            rm -rf pack/inner && mkdir pack/inner
+            unzip -q -o "pack/$zip" manifest.json -d pack/inner
+            jq --arg c "$label" '.commit = $c' pack/inner/manifest.json > pack/inner/m.json && mv pack/inner/m.json pack/inner/manifest.json
+            (cd pack/inner && zip -q "../$zip" manifest.json)
+            [[ $(unzip -p "pack/$zip" manifest.json | jq -r .commit) == "$label" ]]
+            unzip -tq "pack/$zip"
+          fi
           cat pack/manifest-android.json
           echo "PACK_ZIP=$zip" >> "$GITHUB_ENV"
           echo "PACK_FROM=$found" >> "$GITHUB_ENV"
