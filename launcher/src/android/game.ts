@@ -55,8 +55,8 @@ async function writeComm(comm: ReplayCommunication): Promise<void> {
 export const playback = {
   isOpen: () => commPath !== null && gameRunning(),
   /** The open (or last) playback's comm file: the highlight recorder follows its status (highlights.ts). */
-  commFile: () => commPath,
-  async launch(comm: ReplayCommunication): Promise<void> {
+  /** `dolphin`: in the app's Dolphin whatever Settings > Game picks (a render: highlights.ts). */
+  async launch(comm: ReplayCommunication, dolphin = false): Promise<void> {
     if (this.isOpen()) {
       await writeComm(comm);
       return;
@@ -67,7 +67,7 @@ export const playback = {
     lastWriteMs = 0;
     await writeComm(comm);
     if (overlay) await writeJson(`${commPath}.overlay.json`, overlay);
-    await callApp("android:playback", { comm: commPath });
+    await callApp("android:playback", { comm: commPath, dolphin });
   },
   async setOverlay(next: unknown): Promise<void> {
     overlay = next;

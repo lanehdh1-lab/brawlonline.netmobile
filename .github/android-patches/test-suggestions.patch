@@ -1,19 +1,20 @@
 diff --git a/wiicompiled/android/app/src/main/AndroidManifest.xml b/wiicompiled/android/app/src/main/AndroidManifest.xml
-index 0182f42..f4957e6 100644
+index 0182f42..1571988 100644
 --- a/wiicompiled/android/app/src/main/AndroidManifest.xml
 +++ b/wiicompiled/android/app/src/main/AndroidManifest.xml
-@@ -20,6 +20,20 @@
+@@ -20,6 +20,21 @@
      <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
      <!-- With it, Android 12 and newer install the app's own updates without a second confirmation. -->
      <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 +    <!-- LauncherNotifications: DMs, invites, friend requests and a found match while the app is in the background. -->
 +    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-+    <!-- HighlightRecorder: a highlight video is a screen capture, recorded by a foreground service. -->
++    <!-- LauncherNotifications.KeepOnline: a foreground service. -->
 +    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
++    <!-- LauncherNotifications.KeepOnline: the app stays online in the background (the bell menu's switch). -->
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
 +
 +    <!-- Dolphin's own manifest (merged in) asks for these; the app uses none of them: no microphone (Wii Speak), no
-+         shared storage (the app keeps its files in its own folders, the videos go through MediaStore), and no Android
++         shared storage (the app keeps its files in its own folders, the videos go into Movies through MediaStore), and no Android
 +         TV programme guide (Dolphin's TV channels). Removed so players aren't asked for them. -->
 +    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
 +    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
@@ -23,384 +24,195 @@ index 0182f42..f4957e6 100644
  
      <application
          android:allowBackup="false"
-@@ -65,6 +79,17 @@
+@@ -65,6 +80,10 @@
              android:excludeFromRecents="true"
              android:noHistory="true"
              android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-+        <!-- HighlightRecorder: Android's "Start recording?" (no window of its own) and the recorder. -->
-+        <activity
-+            android:name=".HighlightRecorder$Consent"
-+            android:exported="false"
-+            android:excludeFromRecents="true"
-+            android:noHistory="false"
-+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 +        <service
-+            android:name=".HighlightRecorder$Service_"
++            android:name=".LauncherNotifications$KeepOnline"
 +            android:exported="false"
-+            android:foregroundServiceType="mediaProjection" />
++            android:foregroundServiceType="remoteMessaging" />
          <!-- The app's game files (the games' SD cards) in the phone's Files app: AppFilesProvider. -->
          <provider
              android:name=".AppFilesProvider"
-diff --git a/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/HighlightRecorder.java b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/HighlightRecorder.java
+diff --git a/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/DolphinEngine.java b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/DolphinEngine.java
+index 78f5ea5..b0efaa6 100644
+--- a/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/DolphinEngine.java
++++ b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/DolphinEngine.java
+@@ -33,6 +33,8 @@ final class DolphinEngine {
+     static final String EXTRA_BOOT = "net.brawlonline.emissary.dolphin.BOOT";
+     static final String EXTRA_DISC = "net.brawlonline.emissary.dolphin.DISC";
+     static final String EXTRA_CARD = "net.brawlonline.emissary.dolphin.CARD";
++    /** A disc image to boot as it is (a game added on the Games page: android:playDisc). */
++    static final String EXTRA_GAME = "net.brawlonline.emissary.dolphin.GAME";
+     /** An Other Games room to open or join (PPR_MODS_ROOM's JSON, the desktop's --mods-room). */
+     static final String EXTRA_ROOM = "net.brawlonline.emissary.dolphin.ROOM";
+     static final String EXTRA_REPLAY_COMM = "net.brawlonline.emissary.dolphin.REPLAY_COMM";
+diff --git a/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/HighlightVideos.java b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/HighlightVideos.java
 new file mode 100644
-index 0000000..a7c11da
+index 0000000..7e59a84
 --- /dev/null
-+++ b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/HighlightRecorder.java
-@@ -0,0 +1,335 @@
++++ b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/HighlightVideos.java
+@@ -0,0 +1,91 @@
 +package net.brawlonline.emissary;
 +
-+import android.app.Activity;
 +import android.app.Notification;
 +import android.app.NotificationManager;
-+import android.app.Service;
++import android.app.PendingIntent;
 +import android.content.ContentResolver;
 +import android.content.ContentValues;
 +import android.content.Context;
 +import android.content.Intent;
-+import android.content.pm.ServiceInfo;
-+import android.hardware.display.DisplayManager;
-+import android.hardware.display.VirtualDisplay;
-+import android.media.MediaRecorder;
-+import android.media.projection.MediaProjection;
-+import android.media.projection.MediaProjectionConfig;
-+import android.media.projection.MediaProjectionManager;
 +import android.net.Uri;
-+import android.os.Build;
-+import android.os.Bundle;
 +import android.os.Environment;
-+import android.os.Handler;
-+import android.os.IBinder;
-+import android.os.Looper;
-+import android.os.ParcelFileDescriptor;
 +import android.provider.MediaStore;
-+import android.util.DisplayMetrics;
 +import android.util.Log;
-+import android.view.WindowManager;
 +
 +import org.json.JSONObject;
 +
 +import java.io.File;
-+import java.nio.charset.StandardCharsets;
-+import java.nio.file.Files;
-+import java.util.concurrent.CountDownLatch;
-+import java.util.concurrent.TimeUnit;
++import java.io.FileInputStream;
++import java.io.InputStream;
++import java.io.OutputStream;
 +
 +/**
-+ * Saving highlights as a video on a phone (test build). The desktop renders them with a render Dolphin, which a phone
-+ * hasn't got; here the game plays them (the launcher's playHighlights, in the order the player ticked them) and Android's
-+ * screen capture (MediaProjection) records the screen to one MP4 in Movies/Brawl Online. Android asks the player to
-+ * allow the capture each time (it cannot be skipped). The recording is paused while the playback loads or fast-forwards
-+ * to a clip (the comm file's status: only "playing" is kept) and ends when the queue has ended, the game has closed, or
-+ * after 20 minutes. Video only: recording the game's sound needs the microphone permission, which the app doesn't ask
-+ * for.
-+ *
-+ * The page (brawlonline.net launcher src/android/highlights.ts): `android:recordHighlights {name}` (asks, starts the
-+ * recorder, paused) before it starts the playback, then `android:recordComm {comm}` with the playback's comm file.
++ * Highlight videos on a phone (test build): the app's Dolphin renders them as the desktop's render Dolphin does (the
++ * comm file's `render` mode, ClipRecorder with ClipEncoderAndroid.cpp: frame-exact, with the game's sound) into the
++ * launcher's folder; the launcher's render queue (brawlonline.net launcher src/android/highlights.ts) then asks for
++ * `android:saveVideo {path, name}`, which puts the file in Movies/Brawl Online (MediaStore: no storage permission),
++ * deletes the app's copy, and posts a notification that opens it.
 + */
-+final class HighlightRecorder {
-+    private static final String TAG = "BrawlOnlineRecord";
-+    private static final long MAX_MS = 20 * 60 * 1000L;
++final class HighlightVideos {
++    private static final String TAG = "BrawlOnlineVideo";
 +
-+    private static volatile CountDownLatch consent;
-+    private static volatile int consentCode;
-+    private static volatile Intent consentData;
-+    private static volatile CountDownLatch started;
-+    private static volatile String startError;
-+    private static volatile String commPath;
-+    private static volatile boolean recording;
-+
-+    private HighlightRecorder() {}
++    private HighlightVideos() {}
 +
 +    static void register(LauncherBridge bridge) {
 +        final Context c = bridge.context();
-+        bridge.handle("android:recordHighlights", p -> {
-+            if (recording) throw new IllegalStateException("A highlight video is being saved already.");
-+            final String name = p.optString("name", "Brawl Online highlights");
-+            consent = new CountDownLatch(1);
-+            consentCode = Activity.RESULT_CANCELED;
-+            consentData = null;
-+            commPath = null;
-+            bridge.activity().runOnUiThread(() -> bridge.activity().startActivity(new Intent(c, Consent.class)));
-+            if (!consent.await(2, TimeUnit.MINUTES) || consentCode != Activity.RESULT_OK || consentData == null) {
-+                throw new IllegalStateException("Screen recording wasn't allowed, so no video was saved.");
++        bridge.handle("android:saveVideo", p -> {
++            final File file = new File(p.getString("path")).getCanonicalFile();
++            if (!file.getPath().startsWith(c.getFilesDir().getCanonicalPath() + File.separator)) {
++                throw new SecurityException("the video is outside the app's files");
 +            }
-+            started = new CountDownLatch(1);
-+            startError = null;
-+            final Intent service = new Intent(c, Service_.class)
-+                    .putExtra("code", consentCode).putExtra("data", consentData).putExtra("name", name);
-+            c.startForegroundService(service);
-+            if (!started.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("The recorder did not start.");
-+            if (startError != null) throw new IllegalStateException(startError);
-+            return LauncherEndpoints.success();
-+        });
-+        bridge.handle("android:recordComm", p -> {
-+            commPath = p.getString("comm");
-+            return LauncherEndpoints.success();
-+        });
-+        bridge.handle("android:recordCancel", p -> {
-+            c.stopService(new Intent(c, Service_.class));
-+            return LauncherEndpoints.success();
++            final Uri uri = save(c, file, p.optString("name", file.getName()));
++            return new JSONObject().put("uri", uri.toString()).put("folder", "Movies/Brawl Online");
 +        });
 +    }
 +
-+    /** No window of its own: Android's "Start recording?" question, answered back to the waiting endpoint. */
-+    public static final class Consent extends Activity {
-+        @Override
-+        protected void onCreate(Bundle savedInstanceState) {
-+            super.onCreate(savedInstanceState);
-+            final MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
-+            // The whole screen: the game runs in its own process and task (a single-app capture of the launcher
-+            // would record the launcher).
-+            final Intent ask = Build.VERSION.SDK_INT >= 34
-+                    ? mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-+                    : mpm.createScreenCaptureIntent();
-+            startActivityForResult(ask, 1);
++    static Uri save(Context c, File file, String name) throws Exception {
++        String display = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
++        if (display.isEmpty()) display = "Brawl Online highlights";
++        if (!display.toLowerCase().endsWith(".mp4")) display += ".mp4";
++        final ContentValues values = new ContentValues();
++        values.put(MediaStore.Video.Media.DISPLAY_NAME, display);
++        values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
++        values.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Brawl Online");
++        values.put(MediaStore.Video.Media.IS_PENDING, 1);
++        final ContentResolver cr = c.getContentResolver();
++        final Uri uri = cr.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
++        if (uri == null) throw new IllegalStateException("no place in Movies for the video");
++        try (InputStream in = new FileInputStream(file); OutputStream out = cr.openOutputStream(uri)) {
++            if (out == null) throw new IllegalStateException("cannot write to Movies");
++            final byte[] buf = new byte[1 << 16];
++            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
++        } catch (Exception e) {
++            cr.delete(uri, null, null);
++            throw e;
 +        }
-+
-+        @Override
-+        protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-+            consentCode = resultCode;
-+            consentData = data;
-+            final CountDownLatch l = consent;
-+            if (l != null) l.countDown();
-+            finish();
-+        }
++        final ContentValues done = new ContentValues();
++        done.put(MediaStore.Video.Media.IS_PENDING, 0);
++        cr.update(uri, done, null, null);
++        //noinspection ResultOfMethodCallIgnored
++        file.delete();
++        Log.i(TAG, "saved " + display + " to Movies/Brawl Online");
++        notifySaved(c, uri, display);
++        return uri;
 +    }
 +
-+    /** The recorder: a foreground service of type mediaProjection, as Android 14 requires for a capture. */
-+    public static final class Service_ extends Service {
-+        private MediaProjection projection;
-+        private VirtualDisplay display;
-+        private MediaRecorder recorder;
-+        private Uri video;
-+        private ParcelFileDescriptor fd;
-+        private Handler handler;
-+        private boolean paused;
-+        private boolean sawPlaying;
-+        private long startedAt;
-+        private int gameGoneChecks;
-+        private boolean done;
-+
-+        @Override
-+        public IBinder onBind(Intent intent) { return null; }
-+
-+        @Override
-+        public int onStartCommand(Intent intent, int flags, int startId) {
-+            if (intent == null) {
-+                stopSelf();
-+                return START_NOT_STICKY;
-+            }
-+            LauncherNotifications.channels(this);
-+            final Notification n = new Notification.Builder(this, LauncherNotifications.CHANNEL_RECORDING)
-+                    .setSmallIcon(android.R.drawable.presence_video_online)
-+                    .setContentTitle("Saving a highlight video")
-+                    .setContentText("Recording while the highlights play")
-+                    .setOngoing(true)
-+                    .build();
-+            if (Build.VERSION.SDK_INT >= 29) {
-+                startForeground(7302, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
-+            } else {
-+                startForeground(7302, n);
-+            }
-+            try {
-+                begin(intent);
-+                recording = true;
-+            } catch (Exception e) {
-+                Log.w(TAG, "the recorder did not start", e);
-+                startError = "The recorder did not start: " + e.getMessage();
-+                cleanUp(false);
-+                stopSelf();
-+            }
-+            final CountDownLatch l = started;
-+            if (l != null) l.countDown();
-+            return START_NOT_STICKY;
-+        }
-+
-+        private void begin(Intent intent) throws Exception {
-+            final MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
-+            projection = mpm.getMediaProjection(intent.getIntExtra("code", 0), intent.getParcelableExtra("data"));
-+            if (projection == null) throw new IllegalStateException("no screen capture");
-+            handler = new Handler(Looper.getMainLooper());
-+            projection.registerCallback(new MediaProjection.Callback() {
-+                @Override
-+                public void onStop() { handler.post(() -> finish("the capture was stopped")); }
-+            }, handler);
-+
-+            // The screen's size, the long edge at most 1920 (even numbers, as the encoder needs), landscape as games are.
-+            final DisplayMetrics m = new DisplayMetrics();
-+            ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(m);
-+            int w = Math.max(m.widthPixels, m.heightPixels);
-+            int h = Math.min(m.widthPixels, m.heightPixels);
-+            if (w > 1920) {
-+                h = h * 1920 / w;
-+                w = 1920;
-+            }
-+            w &= ~1;
-+            h &= ~1;
-+
-+            final ContentValues values = new ContentValues();
-+            values.put(MediaStore.Video.Media.DISPLAY_NAME, safeName(intent.getStringExtra("name")) + ".mp4");
-+            values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
-+            values.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Brawl Online");
-+            values.put(MediaStore.Video.Media.IS_PENDING, 1);
-+            final ContentResolver cr = getContentResolver();
-+            video = cr.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
-+            if (video == null) throw new IllegalStateException("no place in Movies for the video");
-+            fd = cr.openFileDescriptor(video, "w");
-+
-+            recorder = new MediaRecorder(this);
-+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
-+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
-+            recorder.setVideoSize(w, h);
-+            recorder.setVideoFrameRate(60);
-+            recorder.setVideoEncodingBitRate(w >= 1920 ? 16_000_000 : 10_000_000);
-+            recorder.setOutputFile(fd.getFileDescriptor());
-+            recorder.prepare();
-+            display = projection.createVirtualDisplay("BrawlOnlineHighlights", w, h, m.densityDpi,
-+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, recorder.getSurface(), null, handler);
-+            recorder.start();
-+            recorder.pause();
-+            paused = true;
-+            startedAt = System.currentTimeMillis();
-+            Log.i(TAG, "recording " + w + "x" + h + " to " + video);
-+            handler.postDelayed(this::tick, 250);
-+        }
-+
-+        /** Follows the playback's status: records only while a clip plays, ends with the queue. */
-+        private void tick() {
-+            if (done) return;
-+            String state = "";
-+            final String comm = commPath;
-+            if (comm != null) {
-+                try {
-+                    final File status = new File(comm + ".status.json");
-+                    if (status.isFile()) {
-+                        state = new JSONObject(new String(Files.readAllBytes(status.toPath()), StandardCharsets.UTF_8))
-+                                .optString("state", "");
-+                    }
-+                } catch (Exception ignored) {
-+                    // Read while the game writes it: the next tick reads it whole.
-+                }
-+            }
-+            final boolean playing = "playing".equals(state);
-+            try {
-+                if (playing && paused) {
-+                    recorder.resume();
-+                    paused = false;
-+                    sawPlaying = true;
-+                } else if (!playing && !paused) {
-+                    recorder.pause();
-+                    paused = true;
-+                }
-+            } catch (Exception e) {
-+                Log.w(TAG, "pause/resume", e);
-+            }
-+            if (sawPlaying && ("ended".equals(state) || "close".equals(state) || "error".equals(state))) {
-+                finish("the highlights ended");
-+                return;
-+            }
-+            // The game closed (back to the launcher) before or after it played them.
-+            if (comm != null && !LauncherGame.gameRunning(this)) {
-+                if (++gameGoneChecks >= 8) {
-+                    finish("the game closed");
-+                    return;
-+                }
-+            } else {
-+                gameGoneChecks = 0;
-+            }
-+            if (System.currentTimeMillis() - startedAt > MAX_MS) {
-+                finish("20 minutes");
-+                return;
-+            }
-+            handler.postDelayed(this::tick, 250);
-+        }
-+
-+        private void finish(String why) {
-+            if (done) return;
-+            Log.i(TAG, "stopping: " + why + (sawPlaying ? "" : " (nothing played: no video)"));
-+            cleanUp(sawPlaying);
-+            stopSelf();
-+        }
-+
-+        private void cleanUp(boolean keep) {
-+            done = true;
-+            recording = false;
-+            boolean ok = false;
-+            try {
-+                if (recorder != null) {
-+                    if (paused && keep) recorder.resume();
-+                    recorder.stop();
-+                    ok = true;
-+                }
-+            } catch (Exception e) {
-+                Log.w(TAG, "the recorder's stop", e);
-+            }
-+            if (recorder != null) recorder.release();
-+            if (display != null) display.release();
-+            if (projection != null) projection.stop();
-+            try {
-+                if (fd != null) fd.close();
-+            } catch (Exception ignored) {
-+            }
-+            if (video == null) return;
-+            final ContentResolver cr = getContentResolver();
-+            if (keep && ok) {
-+                final ContentValues done = new ContentValues();
-+                done.put(MediaStore.Video.Media.IS_PENDING, 0);
-+                cr.update(video, done, null, null);
-+                notifySaved(video);
-+            } else {
-+                cr.delete(video, null, null);
-+            }
-+        }
-+
-+        private void notifySaved(Uri uri) {
-+            final Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4")
-+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-+            final Notification n = new Notification.Builder(this, LauncherNotifications.CHANNEL_RECORDING)
-+                    .setSmallIcon(android.R.drawable.presence_video_online)
-+                    .setContentTitle("Highlight video saved")
-+                    .setContentText("Movies/Brawl Online: tap to watch")
-+                    .setAutoCancel(true)
-+                    .setContentIntent(android.app.PendingIntent.getActivity(this, 2, view,
-+                            android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT))
-+                    .build();
-+            final NotificationManager nm = getSystemService(NotificationManager.class);
-+            if (nm != null) nm.notify("highlight-video", 7303, n);
-+        }
-+
-+        @Override
-+        public void onDestroy() {
-+            if (!done) cleanUp(sawPlaying);
-+            super.onDestroy();
-+        }
-+
-+        private static String safeName(String name) {
-+            final String s = (name == null ? "" : name).replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
-+            return s.isEmpty() ? "Brawl Online highlights" : s.length() > 100 ? s.substring(0, 100) : s;
-+        }
++    private static void notifySaved(Context c, Uri uri, String name) {
++        LauncherNotifications.channels(c);
++        final Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4")
++                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
++        final Notification n = new Notification.Builder(c, LauncherNotifications.CHANNEL_RECORDING)
++                .setSmallIcon(android.R.drawable.presence_video_online)
++                .setContentTitle("Highlight video saved")
++                .setContentText(name + " · Movies/Brawl Online")
++                .setAutoCancel(true)
++                .setContentIntent(PendingIntent.getActivity(c, name.hashCode(), view,
++                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
++                .build();
++        final NotificationManager nm = c.getSystemService(NotificationManager.class);
++        if (nm != null) nm.notify("video-" + name, 7303, n);
 +    }
 +}
 diff --git a/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherEndpoints.java b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherEndpoints.java
-index f253d2d..ef00c73 100644
+index f253d2d..7a818ff 100644
 --- a/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherEndpoints.java
 +++ b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherEndpoints.java
-@@ -12,6 +12,8 @@ final class LauncherEndpoints {
+@@ -12,6 +12,9 @@ final class LauncherEndpoints {
          bridge.handle("android:httpAbort", LauncherHttp::abort);
          LauncherGame.register(bridge);
          GameCards.register(bridge);
 +        LauncherNotifications.register(bridge);
-+        HighlightRecorder.register(bridge);
++        HighlightVideos.register(bridge);
++        OtherGames.register(bridge);
          // launcher/src/settings/ipc.ts
          bridge.handle("updateSettings", payload -> {
              final org.json.JSONArray updates = payload.getJSONArray("updates");
+diff --git a/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherGame.java b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherGame.java
+index 758378c..43db8c5 100644
+--- a/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherGame.java
++++ b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherGame.java
+@@ -468,6 +468,28 @@ final class LauncherGame {
+             bridge.activity().runOnUiThread(() -> bridge.activity().startActivity(intent));
+             return new JSONObject().put("success", true);
+         });
++        // A game the player added on the Games page (Brawl Online test build; OtherGames.java, other_games.ts), offline:
++        // its disc image booted in Dolphin as it is, no card or launcher of Brawl Online's.
++        bridge.handle("android:playDisc", p -> {
++            final String uri = p.getString("uri");
++            final String name = p.optString("name", "The game");
++            if (!uri.startsWith("content://")) throw new IOException("Add " + name + " again on the Games page.");
++            if (!DolphinEngine.available(c)) throw new IOException(name + " plays in Dolphin, and this build of the app has none.");
++            if (DolphinEngine.gameRunning(c)) throw new IOException("Dolphin is already open. Close it first.");
++            try (InputStream in = c.getContentResolver().openInputStream(android.net.Uri.parse(uri))) {
++                if (in == null) throw new IOException();
++            } catch (Exception e) {
++                throw new IOException(name + "'s file can't be opened any more (moved or deleted?): add it again.");
++            }
++            DolphinEngine.prepare(c);
++            gameKind = "netplay";
++            markStarted();
++            closeChecks = 0;
++            final Intent intent = DolphinEngine.playIntent(c).putExtra(DolphinEngine.EXTRA_GAME, uri);
++            Log.i(LauncherActivity.TAG, "starting " + name + " offline in Dolphin: " + uri);
++            bridge.activity().runOnUiThread(() -> bridge.activity().startActivity(intent));
++            return success();
++        });
+         // A playback (launcher/src/android/game.ts): the game plays what the comm file says (BRAWL_ONLINE_REPLAY_COMM).
+         // In the engine Settings > Game > "Play Project+ with" names, as the desktop's launchPlaybackDolphin.
+         bridge.handle("android:playback", p -> {
+@@ -475,7 +497,13 @@ final class LauncherGame {
+             if (!comm.getPath().startsWith(c.getFilesDir().getCanonicalPath() + File.separator)) {
+                 throw new SecurityException("the comm file is outside the app's files");
+             }
+-            if (playsWithDolphin(bridge) && DolphinEngine.available(c)) {
++            // A render (highlights saved as a video: the comm file's `render` mode) is Dolphin's: its ClipRecorder writes
++            // the MP4 (ClipEncoderAndroid.cpp); EmissaryRecomp renders none.
++            final boolean render = p.optBoolean("dolphin", false);
++            if (render && !DolphinEngine.available(c)) {
++                throw new IOException("Saving a video needs the Dolphin engine, which isn't on this phone.");
++            }
++            if ((render || playsWithDolphin(bridge)) && DolphinEngine.available(c)) {
+                 if (!Online.hasOnlineCard(c)) throw new IOException("Project+ is not set up on this phone yet.");
+                 DolphinEngine.prepare(c);
+                 // A new Dolphin process: the comm file is read once, before boot, and kept for the process's life.
 diff --git a/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherNotifications.java b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherNotifications.java
 new file mode 100644
-index 0000000..cfa9a4d
+index 0000000..5a1801e
 --- /dev/null
 +++ b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherNotifications.java
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,181 @@
 +package net.brawlonline.emissary;
 +
 +import android.Manifest;
@@ -409,6 +221,9 @@ index 0000000..cfa9a4d
 +import android.app.NotificationChannel;
 +import android.app.NotificationManager;
 +import android.app.PendingIntent;
++import android.app.Service;
++import android.content.pm.ServiceInfo;
++import android.os.IBinder;
 +import android.content.Context;
 +import android.content.Intent;
 +import android.content.SharedPreferences;
@@ -430,6 +245,7 @@ index 0000000..cfa9a4d
 +    static final String CHANNEL_INVITES = "invites";
 +    static final String CHANNEL_MATCH = "match";
 +    static final String CHANNEL_RECORDING = "recording";
++    static final String CHANNEL_ONLINE = "online";
 +    private static final String PREFS = "notifications";
 +
 +    private LauncherNotifications() {}
@@ -445,6 +261,25 @@ index 0000000..cfa9a4d
 +            askOnce(bridge);
 +            return LauncherEndpoints.success();
 +        });
++        // The bell menu's switch (launcher src/renderer/components/social/notifications_menu.tsx): on, the app stays
++        // online in the background (KeepOnline) and posts notifications; off, neither.
++        bridge.handle("android:keepOnline", p -> {
++            final boolean on = p.optBoolean("on", true);
++            c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("on", on).apply();
++            final Intent service = new Intent(c, KeepOnline.class);
++            if (on) {
++                bridge.activity().runOnUiThread(() -> {
++                    try {
++                        c.startForegroundService(service);
++                    } catch (Exception e) {
++                        Log.w(LauncherActivity.TAG, "keep online: not started", e);
++                    }
++                });
++            } else {
++                c.stopService(service);
++            }
++            return LauncherEndpoints.success();
++        });
 +    }
 +
 +    static void channels(Context c) {
@@ -454,8 +289,10 @@ index 0000000..cfa9a4d
 +        nm.createNotificationChannel(new NotificationChannel(CHANNEL_INVITES, "Invites and friend requests",
 +                NotificationManager.IMPORTANCE_HIGH));
 +        nm.createNotificationChannel(new NotificationChannel(CHANNEL_MATCH, "Match found", NotificationManager.IMPORTANCE_HIGH));
-+        nm.createNotificationChannel(new NotificationChannel(CHANNEL_RECORDING, "Saving highlight videos",
++        nm.createNotificationChannel(new NotificationChannel(CHANNEL_RECORDING, "Highlight videos",
 +                NotificationManager.IMPORTANCE_LOW));
++        nm.createNotificationChannel(new NotificationChannel(CHANNEL_ONLINE, "Staying online",
++                NotificationManager.IMPORTANCE_MIN));
 +    }
 +
 +    /** Android 13 and newer: the notification permission, asked the first time the player signs in (never again). */
@@ -469,8 +306,12 @@ index 0000000..cfa9a4d
 +        a.runOnUiThread(() -> a.requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 7301));
 +    }
 +
++    static boolean on(Context c) {
++        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", true);
++    }
++
 +    private static void post(Context c, JSONObject p) {
-+        if (appInFront(c)) return;
++        if (!on(c) || appInFront(c)) return;
 +        if (Build.VERSION.SDK_INT >= 33
 +                && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
 +            return;
@@ -512,4 +353,203 @@ index 0000000..cfa9a4d
 +        }
 +        return false;
 +    }
++
++    /**
++     * Keeps the launcher's process running while the app is in the background, so its social stream stays connected
++     * (the player stays online) and the notifications above can be posted. Without it Android freezes a background app
++     * within seconds: the stream drops, the player shows as offline, and DMs and invites never arrive. A foreground
++     * service (remote messaging) with a quiet notification of its own; the bell menu's switch turns it off. Closing the
++     * app from the recent apps ends it (the launcher's page, which holds the stream, is gone then).
++     */
++    public static final class KeepOnline extends Service {
++        @Override
++        public IBinder onBind(Intent intent) { return null; }
++
++        @Override
++        public int onStartCommand(Intent intent, int flags, int startId) {
++            channels(this);
++            final Notification n = new Notification.Builder(this, CHANNEL_ONLINE)
++                    .setSmallIcon(android.R.drawable.stat_notify_chat)
++                    .setContentTitle("Brawl Online: online")
++                    .setContentText("Messages, invites and friend requests reach you. Turn off in the bell menu.")
++                    .setOngoing(true)
++                    .setContentIntent(openApp(this))
++                    .build();
++            try {
++                if (Build.VERSION.SDK_INT >= 34) {
++                    startForeground(7304, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
++                } else {
++                    startForeground(7304, n);
++                }
++            } catch (Exception e) {
++                Log.w(LauncherActivity.TAG, "keep online: no foreground", e);
++                stopSelf();
++            }
++            return START_NOT_STICKY;
++        }
++
++        @Override
++        public void onTaskRemoved(Intent rootIntent) {
++            stopSelf();
++        }
++    }
 +}
+diff --git a/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/OtherGames.java b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/OtherGames.java
+new file mode 100644
+index 0000000..feb35f4
+--- /dev/null
++++ b/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/OtherGames.java
+@@ -0,0 +1,113 @@
++package net.brawlonline.emissary;
++
++import android.content.Context;
++import android.content.Intent;
++import android.database.Cursor;
++import android.net.Uri;
++import android.provider.OpenableColumns;
++
++import org.json.JSONObject;
++
++import java.io.IOException;
++import java.io.InputStream;
++import java.nio.charset.StandardCharsets;
++
++/**
++ * The Games page's Add game on Android (Brawl Online test build; launcher/src/android/other_games.ts): a disc image the
++ * player picks with Android's file picker, kept where it is (its permission persisted, so Dolphin's process opens it
++ * after a restart too), and what its header says, as the desktop reads it with DolphinTool (dolphin/mods/disc_info.ts).
++ * Read here: ISO and GCM, RVZ and WIA, WBFS and CISO; any other image is added by its file name.
++ */
++final class OtherGames {
++    private OtherGames() {}
++
++    private static final int WII_MAGIC = 0x5D1C9EA3;
++    private static final int GC_MAGIC = 0xC2339F3D;
++
++    static void register(LauncherBridge bridge) {
++        final Context c = bridge.activity().getApplicationContext();
++        bridge.handle("android:pickDisc", p -> {
++            final Uri uri = bridge.activity().pickFile();
++            if (uri == null) return new JSONObject().put("canceled", true);
++            try {
++                c.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
++            } catch (SecurityException e) {
++                throw new IOException("Android didn't let the app keep this file: pick it from your phone's storage.");
++            }
++            final JSONObject out = new JSONObject().put("canceled", false).put("uri", uri.toString());
++            try (Cursor cursor = c.getContentResolver().query(uri, null, null, null, null)) {
++                if (cursor != null && cursor.moveToFirst()) {
++                    final int name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
++                    final int size = cursor.getColumnIndex(OpenableColumns.SIZE);
++                    if (name >= 0) out.put("fileName", cursor.getString(name));
++                    if (size >= 0 && !cursor.isNull(size)) out.put("size", cursor.getLong(size));
++                }
++            }
++            final byte[] header = new byte[0x8400];
++            int read = 0;
++            try (InputStream in = c.getContentResolver().openInputStream(uri)) {
++                if (in == null) throw new IOException("The file could not be opened.");
++                for (int n; read < header.length && (n = in.read(header, read, header.length - read)) > 0; ) read += n;
++            }
++            final JSONObject disc = discHeader(header, read);
++            if (disc != null) {
++                out.put("gameId", disc.getString("gameId")).put("title", disc.getString("title"))
++                        .put("platform", disc.getString("platform"));
++            }
++            return out;
++        });
++        // A game added before: its file still there and readable (a removed SD card or a deleted file is not).
++        bridge.handle("android:checkDisc", p -> {
++            boolean ok;
++            try (InputStream in = c.getContentResolver().openInputStream(Uri.parse(p.getString("uri")))) {
++                ok = in != null;
++            } catch (Exception e) {
++                ok = false;
++            }
++            return new JSONObject().put("ok", ok);
++        });
++        bridge.handle("android:forgetDisc", p -> {
++            try {
++                c.getContentResolver().releasePersistableUriPermission(Uri.parse(p.getString("uri")),
++                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
++            } catch (SecurityException ignored) {
++            }
++            return new JSONObject().put("success", true);
++        });
++    }
++
++    /** The disc header (game ID, title, Wii or GameCube) at the start of the image, by its format; null when unknown. */
++    static JSONObject discHeader(byte[] b, int length) throws org.json.JSONException {
++        // ISO / GCM: the header itself.
++        JSONObject plain = plainHeader(b, 0, length);
++        if (plain != null) return plain;
++        // RVZ / WIA: header 1 (0x48 bytes), then header 2's disc_type, compression, level and chunk size (16), then
++        // a copy of the disc's first 0x80 bytes.
++        if (length >= 4 && ((b[0] == 'R' && b[1] == 'V' && b[2] == 'Z') || (b[0] == 'W' && b[1] == 'I' && b[2] == 'A'))
++                && b[3] == 1) {
++            return plainHeader(b, 0x58, length);
++        }
++        // WBFS: its first disc's header at 0x200.
++        if (length >= 4 && b[0] == 'W' && b[1] == 'B' && b[2] == 'F' && b[3] == 'S') return plainHeader(b, 0x200, length);
++        // CISO: a 0x8000 block map, then the disc.
++        if (length >= 4 && b[0] == 'C' && b[1] == 'I' && b[2] == 'S' && b[3] == 'O') return plainHeader(b, 0x8000, length);
++        return null;
++    }
++
++    private static JSONObject plainHeader(byte[] b, int at, int length) throws org.json.JSONException {
++        if (at + 0x80 > length) return null;
++        final boolean wii = beInt(b, at + 0x18) == WII_MAGIC;
++        final boolean gc = beInt(b, at + 0x1C) == GC_MAGIC;
++        if (!wii && !gc) return null;
++        final String id = new String(b, at, 6, StandardCharsets.US_ASCII);
++        if (!id.matches("[A-Z0-9]{6}")) return null;
++        int end = at + 0x20;
++        while (end < at + 0x80 && b[end] != 0) end++;
++        final String title = new String(b, at + 0x20, end - (at + 0x20), StandardCharsets.UTF_8).trim();
++        return new JSONObject().put("gameId", id).put("title", title).put("platform", wii ? "wii" : "gamecube");
++    }
++
++    private static int beInt(byte[] b, int at) {
++        return ((b[at] & 0xFF) << 24) | ((b[at + 1] & 0xFF) << 16) | ((b[at + 2] & 0xFF) << 8) | (b[at + 3] & 0xFF);
++    }
++}
+diff --git a/wiicompiled/android/dolphin-host/src/main/java/net/brawlonline/emissary/dolphin/DolphinPlayActivity.java b/wiicompiled/android/dolphin-host/src/main/java/net/brawlonline/emissary/dolphin/DolphinPlayActivity.java
+index 308bbd3..cd06052 100644
+--- a/wiicompiled/android/dolphin-host/src/main/java/net/brawlonline/emissary/dolphin/DolphinPlayActivity.java
++++ b/wiicompiled/android/dolphin-host/src/main/java/net/brawlonline/emissary/dolphin/DolphinPlayActivity.java
+@@ -37,6 +37,8 @@ public class DolphinPlayActivity extends FragmentActivity {
+     private static final String EXTRA_CARD = "net.brawlonline.emissary.dolphin.CARD";
+     private static final String EXTRA_ROOM = "net.brawlonline.emissary.dolphin.ROOM";
+     private static final String EXTRA_REPLAY_COMM = "net.brawlonline.emissary.dolphin.REPLAY_COMM";
++    /** A game added on the launcher's Games page (Brawl Online test build): its disc image, booted as it is. */
++    private static final String EXTRA_GAME = "net.brawlonline.emissary.dolphin.GAME";
+ 
+     private static final String DOLPHIN = "Dolphin";
+     private static final int BASE = NativeConfig.LAYER_BASE;
+@@ -44,6 +46,26 @@ public class DolphinPlayActivity extends FragmentActivity {
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
++        // A game the player added (a content:// document; Dolphin's ContentHandler opens it): no room, no replay, no
++        // card of Brawl Online's (Project+'s card left alone), the player's own settings otherwise.
++        final String game = getIntent().getStringExtra(EXTRA_GAME);
++        if (game != null) {
++            try {
++                Os.unsetenv("PPR_MODS_ROOM");
++                Os.unsetenv("BRAWL_ONLINE_REPLAY_COMM");
++            } catch (ErrnoException e) {
++                Log.w(TAG, "unsetenv", e);
++            }
++            new AfterDirectoryInitializationRunner().runWithLifecycle(this, () -> {
++                NativeConfig.setBoolean(BASE, DOLPHIN, "Core", "WiiSDCard", false);
++                NativeConfig.setBoolean(BASE, DOLPHIN, "Analytics", "PermissionAsked", true);
++                NativeConfig.save(BASE);
++                DolphinGamepad.askAdapterPermission(this, () -> {
++                    if (!isFinishing() && !isDestroyed()) start(game, null);
++                });
++            });
++            return;
++        }
+         final String boot = getIntent().getStringExtra(EXTRA_BOOT);
+         final String disc = getIntent().getStringExtra(EXTRA_DISC);
+         final String card = getIntent().getStringExtra(EXTRA_CARD);

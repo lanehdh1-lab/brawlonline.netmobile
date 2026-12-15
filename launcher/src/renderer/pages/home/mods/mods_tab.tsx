@@ -768,6 +768,17 @@ export const ModsTab = React.memo(function ModsTab() {
         onRefreshControllers={() => void modsService.refreshControllers().catch(() => undefined)}
         onDismissError={() => void modsService.dismissError().catch(() => undefined)}
         onAddBuild={() => {
+          if (window.electron.bootstrap.isAndroid) {
+            // A phone (test build): Android's file picker, then the disc's header (android/other_games.ts).
+            void modsService
+              .addBuild({ name: "", discPath: "", launcherPath: null, sdPath: null })
+              .catch((err: unknown) => {
+                if (!String(err).includes("No game picked")) {
+                  showError(err);
+                }
+              });
+            return;
+          }
           setEditingId(null);
           setAdding({ kind: "game", name: "", discPath: null, launcherPath: null, sdPath: null, brawlDisc: isoPath });
         }}

@@ -2,6 +2,7 @@ import ChatBubbleOutlineRoundedIcon from "@mui/icons-material/ChatBubbleOutlineR
 import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
 import KeyboardDoubleArrowLeftRoundedIcon from "@mui/icons-material/KeyboardDoubleArrowLeftRounded";
 import KeyboardDoubleArrowRightRoundedIcon from "@mui/icons-material/KeyboardDoubleArrowRightRounded";
+import SportsEsportsRoundedIcon from "@mui/icons-material/SportsEsportsRounded";
 import ButtonBase from "@mui/material/ButtonBase";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
@@ -27,7 +28,14 @@ import { useTwitchStream } from "@/lib/twitch/use_twitch";
 import { type PanelTab, OnlinePlayers, TAB_KEY } from "@/pages/home/overview/online_players/online_players";
 
 import styles from "./players_rail.module.css";
-import { setGamesListOpen, useDockSlot } from "./rail_slot";
+import {
+  setGamesListOpen,
+  setOfflineGamesShown,
+  useDockSlot,
+  useGamesListOpen,
+  useOfflineGameCount,
+  useOfflineGamesShown,
+} from "./rail_slot";
 import { ShellMessages as Messages } from "./shell.messages";
 import { WindowDragStrip } from "./window_drag_strip";
 
@@ -210,6 +218,12 @@ const PhoneButtons = ({ onOpenFriends, onOpenChat }: { onOpenFriends: () => void
   const chatUnread = useGlobalUnread();
   const navigate = useNavigate();
   const onGames = useMatch("/main/other-games/*") != null;
+  // The Games list open and games added (test build): Games, green, shows those to play offline; then Mods goes back.
+  const listOpen = useGamesListOpen();
+  const offlineShown = useOfflineGamesShown();
+  const added = useOfflineGameCount();
+  const gamesMode = onGames && listOpen && added > 0 && !offlineShown;
+  const label = gamesMode ? Messages.phoneGames() : Messages.mods();
   return (
     <>
       <IconButton
@@ -222,10 +236,15 @@ const PhoneButtons = ({ onOpenFriends, onOpenChat }: { onOpenFriends: () => void
         {unread > 0 && <span className={styles.unread}>{unread}</span>}
       </IconButton>
       <ButtonBase
-        className={styles.phoneMods}
-        aria-label={Messages.mods()}
+        className={clsx(styles.phoneMods, gamesMode && styles.phoneModsGames)}
+        aria-label={label}
         data-testid="rail-open-mods"
         onClick={() => {
+          if (gamesMode) {
+            setOfflineGamesShown(true);
+            return;
+          }
+          setOfflineGamesShown(false);
           if (!onGames) {
             navigate("/main/other-games");
           }
@@ -233,8 +252,8 @@ const PhoneButtons = ({ onOpenFriends, onOpenChat }: { onOpenFriends: () => void
         }}
       >
         <span className={styles.phoneModsLabel}>
-          <FolderRoundedIcon />
-          {Messages.mods()}
+          {gamesMode ? <SportsEsportsRoundedIcon /> : <FolderRoundedIcon />}
+          {label}
         </span>
       </ButtonBase>
       {/* The global chat; before its stream is set up, the panel (its friends and conversations). */}

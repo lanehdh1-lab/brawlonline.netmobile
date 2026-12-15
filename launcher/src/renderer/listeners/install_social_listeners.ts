@@ -1,5 +1,5 @@
 import { useAccount } from "@/lib/hooks/use_account";
-import { androidAlert, androidAskNotifications } from "@/lib/social/android_alerts";
+import { androidAlert, androidAlertsOn, androidAskNotifications, setAndroidAlerts } from "@/lib/social/android_alerts";
 import { installSavedTabs } from "@/lib/social/saved_tabs";
 import { playSound } from "@/lib/social/sounds";
 import { useSocial } from "@/lib/social/use_social";
@@ -27,6 +27,8 @@ export function installSocialListeners() {
     void (uid ? social.connect(uid) : social.disconnect());
     if (uid) {
       androidAskNotifications();
+      // Signed in: stay online in the background unless the bell menu's switch is off (Android only).
+      setAndroidAlerts(androidAlertsOn());
     }
   };
   useAccount.subscribe(follow);

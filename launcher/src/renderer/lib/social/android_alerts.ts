@@ -30,3 +30,16 @@ export function androidAlert(alert: AndroidAlert) {
 export function androidAskNotifications() {
   window.AndroidLauncherBridge?.send("android:notifyPermission", "null");
 }
+
+const ALERTS_KEY = "androidAlerts";
+
+/** The bell menu's switch (on by default): phone notifications and staying online in the background. */
+export function androidAlertsOn(): boolean {
+  return localStorage.getItem(ALERTS_KEY) !== "off";
+}
+
+/** Sets the switch and tells the app: on keeps the launcher online in the background (a quiet notification). */
+export function setAndroidAlerts(on: boolean) {
+  localStorage.setItem(ALERTS_KEY, on ? "on" : "off");
+  window.AndroidLauncherBridge?.send("android:keepOnline", JSON.stringify({ on }));
+}

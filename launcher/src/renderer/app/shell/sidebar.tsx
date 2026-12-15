@@ -28,6 +28,7 @@ import { PlayButtonMessages } from "@/app/header/play_button/play_button.message
 import { StartGameOfflineDialog } from "@/app/header/start_game_offline_dialog";
 import { UserMenu } from "@/app/header/user_menu/user_menu";
 import { DiscordIcon } from "@/components/discord_icon";
+import { NotificationsBell } from "@/components/social/notifications_menu";
 import { ThemeColorButton } from "@/components/theme_color_picker/theme_color_button";
 import { useDolphinActions } from "@/lib/dolphin/use_dolphin_actions";
 import { DolphinStatus, useDolphinStore } from "@/lib/dolphin/use_dolphin_store";
@@ -297,7 +298,12 @@ const Tools = ({ placement, openSettings }: { placement?: "right"; openSettings:
         <DiscordIcon />
       </IconButton>
     </Tooltip>,
-    <SoundsToggle key="sounds" placement={placement} />,
+    // On a phone (Android test build) the bell opens the notifications menu (its switch turns the sounds too).
+    window.electron.bootstrap.isAndroid ? (
+      <NotificationsBell key="sounds" placement={placement} />
+    ) : (
+      <SoundsToggle key="sounds" placement={placement} />
+    ),
   ];
   // Beside the column (tooltips at the right) = a column.
   return <>{placement === "right" ? tools.reverse() : tools}</>;

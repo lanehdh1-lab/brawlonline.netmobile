@@ -167,7 +167,9 @@ jobs:
           shopt -s nullglob
           for p in client/.github/android-patches/*.patch; do echo "applying $p"; git -C emissary apply --whitespace=nowarn "$(pwd)/$p"; done
           grep -q "requestFastDisplay" emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/GameActivity.java
-          test -f emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/HighlightRecorder.java
+          test -f emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/HighlightVideos.java
+          test -f emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/OtherGames.java
+          grep -q "EXTRA_GAME" emissary/wiicompiled/android/dolphin-host/src/main/java/net/brawlonline/emissary/dolphin/DolphinPlayActivity.java
           test -f emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherNotifications.java
           test "$(cat emissary/VERSION)" = 0.7.23
           # Stock icons (KittenBrix/EmissaryRecomp 1073936) are in android.lock's commit now.
@@ -255,8 +257,9 @@ jobs:
           # Dolphin's unused permissions are gone; notifications and the recorder's are there.
           if grep -E "RECORD_AUDIO|EXTERNAL_STORAGE|EPG_DATA" permissions.txt; then echo "::error::Dolphin permissions still there"; exit 1; fi
           grep -q "POST_NOTIFICATIONS" permissions.txt
-          grep -q "FOREGROUND_SERVICE_MEDIA_PROJECTION" permissions.txt
-          grep -q 'HighlightRecorder$Service_' manifest.txt
+          grep -q "FOREGROUND_SERVICE_REMOTE_MESSAGING" permissions.txt
+          if grep -q "MEDIA_PROJECTION" permissions.txt; then echo "::error::screen recording still there"; exit 1; fi
+          grep -q 'LauncherNotifications$KeepOnline' manifest.txt
           "$bt/aapt2" dump badging "$apk" | grep -q "package: name='net.brawlonline.emissary.test'"
           # Stripped: a whole libdolphin.so made the APK 363 MB.
           size=$(stat -c %s "$apk"); echo "APK: $size bytes"; [[ $size -lt 150000000 ]]
@@ -283,8 +286,8 @@ jobs:
           perfLog: on (Download logs carries emissary-recomp/Logs/perf.txt and the runtime's pacing lines)
           symbols: $SYMBOLS (libdolphin.so and the other native libraries before stripping, for crash reports)
 
-          To test: the engine (frame interpolation drops to none when the GPU can't keep up), the permissions Android
-          lists for the app (no microphone, storage or TV guide), notifications with the app in the background (a DM, an
-          invite, a friend request, a found match), Report message and Ignore in a player's menu, and Replays > Highlights:
-          tick clips in the order wanted (each shows its number), Save as video, allow the recording: one MP4 in
-          Movies/Brawl Online (no sound)."
+          To test: the bell menu (bottom left: friend requests, invites and unread messages, one row per player, its
+          on/off switch) and notifications with the app in the background (the "Brawl Online: online" notification keeps
+          it connected while on); Replays > Highlights: tick clips in the order wanted, Save as video: Dolphin renders
+          only the clips, with sound, into Movies/Brawl Online; Games > Add game (an ISO, RVZ, WBFS...), then the green
+          Games button at the bottom with the Mods list open, and a tap on a game to play it offline."

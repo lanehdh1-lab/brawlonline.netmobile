@@ -37,3 +37,16 @@ export const useDockSlot = dock.useValue;
  */
 export const setGamesListOpen = gamesList.set;
 export const useGamesListOpen = gamesList.useValue;
+
+const offlineGames = makeStore(0);
+const offlineShown = makeStore(false);
+
+/**
+ * On a phone (Brawl Online test build), how many games the player added (Games page > Add game): with any, the chat
+ * bar's Mods button turns into a green Games button while the games list is open, which shows those games instead.
+ */
+export const setOfflineGameCount = offlineGames.set;
+export const useOfflineGameCount = offlineGames.useValue;
+/** The open list shows the added games (to play offline) instead of the Games page's games. */
+export const setOfflineGamesShown = offlineShown.set;
+export const useOfflineGamesShown = offlineShown.useValue;
