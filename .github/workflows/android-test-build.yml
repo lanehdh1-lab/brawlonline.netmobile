@@ -1,0 +1,336 @@
+# The Brawl Online test app (net.brawlonline.emissary.test, "Brawl Online test"): the queue's build, for testing on a
+# phone. Fork only: not for upstream.
+#
+# Branches (KittenBrix/brawlonline.net): main is what players have; the release robot merges each desktop update into
+# it and sends it out. The queue (<version>x, now 0.2.49x) starts at main and gets the changes ready to go out with the
+# next desktop update; the robot merges it in then. This branch is the queue plus this one commit, so the test app is
+# what the next release will be on top of today's desktop. Other branches are ideas or unfinished work.
+#
+# The app is EmissaryRecomp at android.lock's commit (.github/android-patches/*.patch on it, if any); the Emissary pack
+# (the recompiled game) for that commit comes from a KittenBrix release or Android run, and the game plugin from the
+# newest KittenBrix release, so online play matches what players have.
+#
+# Not a release: published as the fork's prerelease `mobile-test-suggestions`, which only the test app reads for its
+# updates (EMISSARY_UPDATE_TEST_TAG); the real app reads android-v* releases. Signed with tools/android-test/test.keystore,
+# so it installs over every earlier test build and beside the real app.
+name: android-test-build
+
+on:
+  push:
+    branches: [mobile-test-suggestions]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: android-test-build-suggestions
+  cancel-in-progress: true
+
+env:
+  APK: BrawlOnline-test-suggestions-arm64.apk
+  SYMBOLS: BrawlOnline-test-suggestions-native-symbols.zip
+  # APP_VERSION: android.lock's appVersion (the desktop release this build matches), set by the "Version" step.
+  UPSTREAM: KittenBrix/brawlonline.net
+  # A KittenBrix Android run (workflow_dispatch, Publish off) whose "apk" artifact has the pack for android.lock's
+  # EmissaryRecomp commit, when no release has it (the queue moved EmissaryRecomp). Empty: KittenBrix's releases.
+  PACK_RUN: ''
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: client
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+
+      - name: Dolphin's submodules
+        working-directory: client
+        run: |
+          subs=$(git submodule status -- dolphin/Externals | awk '{print $2}' | grep -vE 'Externals/(Qt|FFmpeg-bin|wil)$')
+          git -c protocol.file.allow=always submodule update --init --recursive --jobs 8 -- $subs
+          git submodule status -- dolphin/Externals | grep -c '^ ' | xargs echo "Dolphin submodules checked out:"
+
+      - name: Version
+        run: |
+          v=$(jq -er .appVersion client/android.lock)
+          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::android.lock appVersion '$v'"; exit 1; }
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          # The queue this build is: <appVersion>x, and what it has beyond KittenBrix main (for the release notes).
+          echo "UPSTREAM_QUEUE=${v}x" >> "$GITHUB_ENV"
+          git -C client fetch -q --depth 200 "https://github.com/$UPSTREAM" "refs/heads/${v}x:refs/remotes/kb/queue" "refs/heads/main:refs/remotes/kb/main" || true
+          echo "QUEUE_SHA=$(git -C client rev-parse --short=9 kb/queue 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
+          echo "QUEUE_AHEAD=$(git -C client rev-list --count kb/main..kb/queue 2>/dev/null || echo '?')" >> "$GITHUB_ENV"
+          {
+            echo "QUEUE_LOG<<EOF_QUEUE_LOG"
+            git -C client log --no-merges --format='- %s' kb/main..kb/queue 2>/dev/null | cut -c1-170 | head -30 | tr -d '"$`'
+            echo "EOF_QUEUE_LOG"
+          } >> "$GITHUB_ENV"
+          echo "Brawl Online $v"
+
+      - name: Stamp version
+        run: |
+          git -C client fetch -q --depth 50 origin "$GITHUB_SHA" || true
+          bash client/.github/scripts/stamp-version.sh "$APP_VERSION"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Launcher bundle
+        working-directory: client/launcher
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+          CI: ''
+        run: |
+          bash ../tools/rank-badges/fetch_badges.sh
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm run build:android
+          test -f release/android/index.html
+
+      # The game plugin (PPOnline.rel and .json) from upstream's newest Android release: building it needs the game
+      # code toolchain, and a test of the launcher and the app does not change it.
+      - name: Game plugin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$UPSTREAM/releases?per_page=20" \
+            | jq -r '[.[] | select(.draft|not) | .assets[] | select(.name|test("-Android-arm64\\.apk$"))][0].browser_download_url')
+          echo "plugin from $url"
+          curl -fsSL -o upstream.apk "$url"
+          mkdir -p plugins
+          unzip -j -o upstream.apk 'assets/plugins/*' -d plugins
+          ls -l plugins
+          test -f plugins/PPOnline.rel && test -f plugins/PPOnline.json
+
+      - name: EmissaryRecomp at android.lock's commit
+        run: |
+          repo=$(jq -er .emissary.repo client/android.lock)
+          commit=$(jq -er .emissary.commit client/android.lock)
+          git init -q emissary
+          git -C emissary fetch -q --depth 1 "https://github.com/$repo" "$commit"
+          git -C emissary checkout -q FETCH_HEAD
+          echo "EMISSARY_SHA=$commit" >> "$GITHUB_ENV"
+          echo "EmissaryRecomp $repo@${commit::9}"
+          grep -q "android:configureControllers" emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherGame.java
+          grep -q "askAdapterPermission" emissary/wiicompiled/android/dolphin-host/src/main/java/net/brawlonline/emissary/dolphin/DolphinGamepad.java
+          grep -q "DESKTOP_FEED" emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/AppUpdate.java
+
+      # The Emissary pack (the recompiled game) for exactly android.lock's EmissaryRecomp commit, from the KittenBrix
+      # release android.yml built it in (a prerelease counts): building one needs the game code, which only
+      # KittenBrix/brawlonline.net has. Published with this test build and read from here by the test app
+      # (EMISSARY_PACK_PRERELEASES), so a tester never plays an older pack than the build's own runtime. No matching
+      # pack: the build stops (run KittenBrix's Android workflow on the branch with this android.lock first).
+      - name: Emissary pack for android.lock's commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p pack
+          found=""
+          # First the KittenBrix Android run that built android.lock's commit's pack (PACK_RUN: its "apk" artifact, kept
+          # 7 days; the run published nothing), then KittenBrix's releases.
+          if [[ -n $PACK_RUN ]]; then
+            id=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$UPSTREAM/actions/runs/$PACK_RUN/artifacts" \
+              | jq -r '.artifacts[] | select(.name=="apk" and (.expired|not)) | .id' | head -1)
+            if [[ -n $id ]]; then
+              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -o run-apk.zip "https://api.github.com/repos/$UPSTREAM/actions/artifacts/$id/zip"
+              mkdir -p run-pack && unzip -q -o run-apk.zip 'EmissaryRecomp-v*-Android-arm64.zip' manifest-android.json -d run-pack
+              if [[ $(jq -r '.commit // empty' run-pack/manifest-android.json) == "$EMISSARY_SHA" ]]; then
+                found="$UPSTREAM Android run $PACK_RUN"
+                cp run-pack/manifest-android.json pack/
+                zip=$(cd run-pack && ls EmissaryRecomp-v*-Android-arm64.zip)
+                cp "run-pack/$zip" "pack/$zip"
+              fi
+            fi
+          fi
+          [[ -n $found ]] || for tag in $(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$UPSTREAM/releases?per_page=30" \
+              | jq -r '.[] | select(.draft|not) | select([.assets[].name] | index("manifest-android.json")) | .tag_name'); do
+            base="https://github.com/$UPSTREAM/releases/download/$tag"
+            commit=$(curl -fsSL "$base/manifest-android.json" | jq -r '.commit // empty')
+            if [[ $commit == "$EMISSARY_SHA" ]]; then found=$tag; PACK_BASE=$base; break; fi
+          done
+          # None for exactly that commit: one whose commit differs from it only in the app's Java (the APK built here,
+          # not the pack's game), as when the queue changes only the app (OtherGames.java). Read as the same pack.
+          if [[ -z $found ]]; then
+            for tag in $(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$UPSTREAM/releases?per_page=30" \
+                | jq -r '.[] | select(.draft|not) | select([.assets[].name] | index("manifest-android.json")) | .tag_name'); do
+              base="https://github.com/$UPSTREAM/releases/download/$tag"
+              commit=$(curl -fsSL "$base/manifest-android.json" | jq -r '.commit // empty')
+              [[ $commit =~ ^[0-9a-f]{40}$ ]] || continue
+              git -C emissary fetch -q --depth 1 origin "$commit" 2>/dev/null || git -C emissary fetch -q --depth 1 \
+                "https://github.com/$(jq -er .emissary.repo client/android.lock)" "$commit" || continue
+              changed=$(git -C emissary diff --name-only "$commit" "$EMISSARY_SHA")
+              if [[ -n $changed ]] && ! grep -qv '^wiicompiled/android/app/src/main/java/' <<<"$changed"; then
+                echo "pack of $tag (${commit::9}): ${EMISSARY_SHA::9} changes only the app's Java:"; echo "$changed"
+                found="$tag (${commit::9}; ${EMISSARY_SHA::9} changes only the app's Java)"; PACK_BASE=$base; break
+              fi
+            done
+          fi
+          [[ -n $found ]] || { echo "::error::no run or release has an Emissary pack built from ${EMISSARY_SHA::9}"; exit 1; }
+          if [[ -n ${PACK_BASE:-} ]]; then
+            base=$PACK_BASE
+            curl -fsSL -o pack/manifest-android.json "$base/manifest-android.json"
+            curl -fsSL -o pack/upstream-SHA256SUMS "$base/SHA256SUMS"
+            zip=$(grep -oE 'EmissaryRecomp-v[0-9.]+-Android-arm64\.zip' pack/upstream-SHA256SUMS | head -1)
+            curl -fsSL -o "pack/$zip" "$base/$zip"
+            (cd pack && grep " \*\?$zip\$" upstream-SHA256SUMS | sha256sum -c -)
+          fi
+          # The pack is the EmissaryRecomp version the app was built from (VERSION at android.lock's commit).
+          jq -e --arg v "v$(cat emissary/VERSION)" '.version == $v' pack/manifest-android.json
+          unzip -tq "pack/$zip"
+          unzip -l "pack/$zip" | grep -q "lib/libmain.so"
+          # The pack rebuilt with this branch's core (the replay overlay's touch controls) keeps EmissaryRecomp's version,
+          # core version and commit, so a phone with the v0.7.23 pack would keep it: its commit gets the core's run
+          # added, in the release's manifest and the pack's own (the app compares the two), so phones take it once.
+          if [[ -n ${PACK_RUN:-} && $found == *"run $PACK_RUN"* ]]; then
+            label="$EMISSARY_SHA+run$PACK_RUN"
+            jq --arg c "$label" '.commit = $c' pack/manifest-android.json > pack/m.json && mv pack/m.json pack/manifest-android.json
+            rm -rf pack/inner && mkdir pack/inner
+            unzip -q -o "pack/$zip" manifest.json -d pack/inner
+            jq --arg c "$label" '.commit = $c' pack/inner/manifest.json > pack/inner/m.json && mv pack/inner/m.json pack/inner/manifest.json
+            (cd pack/inner && zip -q "../$zip" manifest.json)
+            [[ $(unzip -p "pack/$zip" manifest.json | jq -r .commit) == "$label" ]]
+            unzip -tq "pack/$zip"
+          fi
+          cat pack/manifest-android.json
+          echo "PACK_ZIP=$zip" >> "$GITHUB_ENV"
+          echo "PACK_FROM=$found" >> "$GITHUB_ENV"
+          echo "PACK_VERSION=$(jq -r .version pack/manifest-android.json)" >> "$GITHUB_ENV"
+
+      # Fixes for EmissaryRecomp carried here (.github/android-patches) until they are in android.lock's commit.
+      - name: EmissaryRecomp patches
+        run: |
+          shopt -s nullglob
+          for p in client/.github/android-patches/*.patch; do echo "applying $p"; git -C emissary apply --whitespace=nowarn "$(pwd)/$p"; done
+          grep -q "requestFastDisplay" emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/GameActivity.java
+          test -f emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/HighlightVideos.java
+          test -f emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/OtherGames.java
+          grep -q "EXTRA_GAME" emissary/wiicompiled/android/dolphin-host/src/main/java/net/brawlonline/emissary/dolphin/DolphinPlayActivity.java
+          test -f emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherNotifications.java
+          # The missing endpoints in Download logs (EmissaryRecomp aa68e14).
+          grep -q "unhandledSummary" emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/LauncherGame.java
+          # Stock icons (KittenBrix/EmissaryRecomp 1073936) are in android.lock's commit now.
+          test -f emissary/wiicompiled/android/app/src/main/java/net/brawlonline/emissary/StockIcons.java
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;30.0.15729638' 'platforms;android-37.0' \
+            'platforms;android-35' 'build-tools;37.0.0' 'build-tools;35.0.0' 'cmake;3.31.6' > /dev/null
+          ls "$ANDROID_HOME/ndk"
+
+      - name: Stage and identify the test app
+        run: |
+          app=emissary/wiicompiled/android
+          mkdir -p "$app/native/jniLibs/arm64-v8a" "$app/native/assets"
+          rm -rf "$app/native/assets/launcher" "$app/native/assets/plugins"
+          cp -r client/launcher/release/android "$app/native/assets/launcher"
+          mkdir -p "$app/native/assets/plugins" && cp plugins/PPOnline.rel plugins/PPOnline.json "$app/native/assets/plugins/"
+          # A package id no earlier test build used: those (net.brawlonline.emissary.mobiletest) were each signed with a
+          # random key, and a copy left on a phone blocks any of them from installing. From here on every test build is
+          # this id signed with tools/android-test/test.keystore, so each one installs over the one before.
+          sed -i "s/applicationId 'net.brawlonline.emissary'/applicationId 'net.brawlonline.emissary.test'/" "$app/app/build.gradle"
+          grep -q "net.brawlonline.emissary.test'" "$app/app/build.gradle"
+          # The NDK the app strips its native libraries with (without it Gradle keeps them whole: a 363 MB APK).
+          sed -i "0,/compileSdk /s//ndkVersion '30.0.15729638'\n    compileSdk /" "$app/app/build.gradle"
+          grep -n "ndkVersion" "$app/app/build.gradle"
+          sed -i 's|<string name="app_name">[^<]*</string>|<string name="app_name">Brawl Online test</string>|' \
+            "$app/app/src/main/res/values/strings.xml"
+          mkdir -p ~/.android && cp client/tools/android-test/test.keystore ~/.android/debug.keystore
+          echo "sdk.dir=$ANDROID_HOME" > "$app/local.properties"
+
+      - name: Gradle
+        run: |
+          curl -fsSL -o gradle.zip https://services.gradle.org/distributions/gradle-9.6.1-bin.zip
+          unzip -q gradle.zip -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-9.6.1/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        env:
+          # The test key itself (tools/android-test/test.keystore), so every test build installs over the one before:
+          # copied to ~/.android/debug.keystore Gradle ignored it and signed each build with a new random key.
+          EMISSARY_KEYSTORE: ${{ github.workspace }}/client/tools/android-test/test.keystore
+          EMISSARY_KEYSTORE_PASSWORD: android
+          EMISSARY_KEY_ALIAS: androiddebugkey
+          EMISSARY_UPDATE_REPO: ${{ github.repository }}
+          # The update button and the app's own check read this test release (its notes' versionCode), not releases.
+          EMISSARY_UPDATE_TEST_TAG: mobile-test-suggestions
+          # The test app's pack: the one published with it (the step above), read from this repository's releases.
+          EMISSARY_PACK_FEED: https://api.github.com/repos/${{ github.repository }}/releases?per_page=20
+          EMISSARY_PACK_PRERELEASES: 'true'
+          # User/Logs/perf.txt and the runtime's fps log while the game runs (PerfMonitor), in Download logs.
+          EMISSARY_PERF_LOG: 'true'
+        run: |
+          code=$(( ( $(date -u +%s) - $(date -u -d 2026-01-01 +%s) ) / 60 + 1000 ))
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+          gradle -p emissary/wiicompiled/android assembleRelease --no-daemon --console=plain \
+            -Pabis=arm64-v8a -PversionName="$APP_VERSION-test-suggestions" -PversionCode=$code \
+            -PbrawlOnlineDolphin="$GITHUB_WORKSPACE/client/dolphin/Source/Android" -PbrawlOnlineVersion=$APP_VERSION
+          mkdir -p out
+          cp emissary/wiicompiled/android/app/build/outputs/apk/release/app-release.apk "out/$APK"
+          # The native libraries before they were stripped (Gradle's merged ones): for reading a crash report's stack.
+          syms=$(find emissary/wiicompiled/android/app/build/intermediates -path '*merged_native_libs*' -name libdolphin.so | head -1)
+          [[ -n $syms ]] || { echo "::error::no unstripped libdolphin.so"; exit 1; }
+          (cd "$(dirname "$syms")" && zip -q -9 "$GITHUB_WORKSPACE/out/$SYMBOLS" *.so)
+          ls -l out
+
+      - name: Check the APK
+        run: |
+          apk="out/$APK"
+          unzip -tq "$apk"
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/37* | head -1)
+          "$bt/aapt2" dump badging "$apk" | head -3
+          "$bt/apksigner" verify --print-certs "$apk" | grep -i "SHA-256"
+          # The test key's certificate: a build signed with anything else would not install over the last test app.
+          "$bt/apksigner" verify --print-certs "$apk" | grep -q "8987eca6af02b7bda5dfad93513d56b5c9af60432e8721ef31c7a701d4f33ea5" ||
+            { echo "::error::not signed with tools/android-test/test.keystore"; exit 1; }
+          unzip -l "$apk" | grep -E "assets/launcher/index.html|assets/plugins/PPOnline.rel|libdolphin.so"
+          "$bt/aapt2" dump xmltree --file AndroidManifest.xml "$apk" > manifest.txt
+          "$bt/aapt2" dump permissions "$apk" | tee permissions.txt
+          # Dolphin's unused permissions are gone; notifications and the recorder's are there.
+          if grep -E "RECORD_AUDIO|EXTERNAL_STORAGE|EPG_DATA" permissions.txt; then echo "::error::Dolphin permissions still there"; exit 1; fi
+          grep -q "POST_NOTIFICATIONS" permissions.txt
+          grep -q "FOREGROUND_SERVICE_REMOTE_MESSAGING" permissions.txt
+          if grep -q "MEDIA_PROJECTION" permissions.txt; then echo "::error::screen recording still there"; exit 1; fi
+          grep -q 'LauncherNotifications$KeepOnline' manifest.txt
+          "$bt/aapt2" dump badging "$apk" | grep -q "package: name='net.brawlonline.emissary.test'"
+          # Stripped: a whole libdolphin.so made the APK 363 MB.
+          size=$(stat -c %s "$apk"); echo "APK: $size bytes"; [[ $size -lt 150000000 ]]
+          # The controller changes are in: the adapter's attach screen and its USB filter, the hot-plug class.
+          "$bt/aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -E "UsbAttachActivity|USB_DEVICE_ATTACHED"
+          unzip -l "$apk" | grep -q "res/xml/brawl_gc_adapter_usb.xml" || "$bt/aapt2" dump resources "$apk" | grep -q "brawl_gc_adapter_usb"
+
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete mobile-test-suggestions -R "$GITHUB_REPOSITORY" -y --cleanup-tag || true
+          cp "pack/$PACK_ZIP" pack/manifest-android.json out/
+          (cd out && sha256sum "$APK" "$PACK_ZIP" "$SYMBOLS" > SHA256SUMS && cat SHA256SUMS)
+          gh release create mobile-test-suggestions "out/$APK" "out/$PACK_ZIP" out/manifest-android.json "out/$SYMBOLS" \
+            out/SHA256SUMS -R "$GITHUB_REPOSITORY" --prerelease \
+            --target "$GITHUB_SHA" --title "Brawl Online test (suggestions)" \
+            --notes "versionCode: $VERSION_CODE
+          app: net.brawlonline.emissary.test (Brawl Online test), signed with the test key: installs beside the real app and over every test build
+          brawlOnline: $APP_VERSION
+          launcher: $GITHUB_SHA ($GITHUB_REF_NAME)
+          emissaryRecomp: $EMISSARY_SHA (android.lock) + .github/android-patches
+          emissaryPack: $PACK_VERSION ($PACK_ZIP, from $PACK_FROM): the test app downloads this one
+          perfLog: on (Download logs carries emissary-recomp/Logs/perf.txt and the runtime's pacing lines)
+          symbols: $SYMBOLS (libdolphin.so and the other native libraries before stripping, for crash reports)
+
+          The queue's build: KittenBrix $UPSTREAM_QUEUE ($QUEUE_SHA), what goes out with the next desktop update, on
+          top of what players have now (main). Changes in the queue beyond main: $QUEUE_AHEAD commit(s).
+          $QUEUE_LOG"
