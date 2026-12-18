@@ -74,6 +74,12 @@ jobs:
             git -C client log --no-merges --format='- %s' kb/main..kb/queue 2>/dev/null | cut -c1-170 | head -30 | tr -d '"$`'
             echo "EOF_QUEUE_LOG"
           } >> "$GITHUB_ENV"
+          # What this test build tries beyond the queue (.github/android-test-note.md on this branch): in its notes.
+          {
+            echo "TEST_NOTE<<EOF_TEST_NOTE"
+            if [ -f client/.github/android-test-note.md ]; then tr -d '"$`' < client/.github/android-test-note.md; else echo "Nothing beyond the queue."; fi
+            echo "EOF_TEST_NOTE"
+          } >> "$GITHUB_ENV"
           echo "Brawl Online $v"
 
       - name: Stamp version
@@ -323,6 +329,10 @@ jobs:
             out/SHA256SUMS -R "$GITHUB_REPOSITORY" --prerelease \
             --target "$GITHUB_SHA" --title "Brawl Online test (suggestions)" \
             --notes "versionCode: $VERSION_CODE
+
+          Being tested here (not in the queue yet):
+          $TEST_NOTE
+
           app: net.brawlonline.emissary.test (Brawl Online test), signed with the test key: installs beside the real app and over every test build
           brawlOnline: $APP_VERSION
           launcher: $GITHUB_SHA ($GITHUB_REF_NAME)
