@@ -1,0 +1,2 @@
+Download logs (Settings > Help) saves the zip to the phone's Downloads/Brawl Online folder and opens Android's share menu, so it can go straight to Discord or email. It used to save inside Android/data, which file apps can't open since Android 11. EmissaryRecomp branch android-download-logs (aa2bcb5d).
+To try: Settings > Help > Download logs. The share menu should open, and the message should say Downloads/Brawl Online/brawl-online-logs-<date>.zip. Check that the file is in My Files > Downloads > Brawl Online.
