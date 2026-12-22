@@ -1,1 +1,1 @@
-before net.brawlonline.emissary https://github.com/KittenBrix/brawlonline.net/releases/download/android-v0.2.64-3/BrawlOnline-android-v0.2.64-3-Android-arm64.apk
+after net.brawlonline.emissary run:51096465720
