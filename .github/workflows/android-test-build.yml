@@ -35,7 +35,7 @@ env:
   UPSTREAM: KittenBrix/brawlonline.net
   # A KittenBrix Android run (workflow_dispatch, Publish off) whose "apk" artifact has the pack for android.lock's
   # EmissaryRecomp commit, when no release has it (the queue moved EmissaryRecomp). Empty: KittenBrix's releases.
-  PACK_RUN: '51094003356'
+  PACK_RUN: '51096465720'
 
 jobs:
   apk:
