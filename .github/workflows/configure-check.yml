@@ -1,0 +1,61 @@
+# Fork only, not for upstream: opens the launcher's controller Configure in an emulator with a made-up gamepad, and
+# without one, for each APK in .github/configure-check.txt ("<name> <package> <url or run:<KittenBrix run id>>" per line).
+name: configure-check
+on:
+  push:
+    branches: [claude/gifted-gauss-y6336l]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    outputs:
+      apks: ${{ steps.l.outputs.apks }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - id: l
+        run: echo "apks=$(grep -v '^#' .github/configure-check.txt | jq -Rnc '[inputs | select(length>0) | split(" ") | {name:.[0],pkg:.[1],src:.[2]}]')" >> "$GITHUB_OUTPUT"
+  check:
+    needs: list
+    strategy:
+      fail-fast: false
+      matrix:
+        apk: ${{ fromJSON(needs.list.outputs.apks) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PKG: ${{ matrix.apk.pkg }}
+      SRC: ${{ matrix.apk.src }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: The APK
+        run: |
+          case "$SRC" in
+            run:*) id=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/KittenBrix/brawlonline.net/actions/runs/${SRC#run:}/artifacts" | jq -r '.artifacts[]|select(.name=="apk")|.id')
+              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -o a.zip "https://api.github.com/repos/KittenBrix/brawlonline.net/actions/artifacts/$id/zip"
+              mkdir u && unzip -q a.zip -d u && mv u/*-Android-arm64.apk app.apk;;
+            *) curl -fsSL -o app.apk "$SRC";;
+          esac
+          unzip -tq app.apk
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disk-size: 6G
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash .github/configure-check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: configure-${{ matrix.apk.name }}
+          path: out/
