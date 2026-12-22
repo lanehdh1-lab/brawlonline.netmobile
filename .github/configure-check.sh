@@ -13,9 +13,14 @@ look() {
   echo "== $1"
   adb shell dumpsys activity activities | grep -m1 topResumedActivity
   grep -E "controllers: |controller: |FATAL EXCEPTION|Fatal signal" "out/$1-logcat.txt" | head
-  echo "texts:"; grep -oE ' text="[^"]+"' "out/$1.xml" | head -40
+  echo "on the page:"; grep -oE ' (text|content-desc)="[^"]+"' "out/$1.xml" | head -60
+  # The screenshot, small, in the log.
+  python3 -c "from PIL import Image; import sys; i=Image.open(sys.argv[1]).convert('RGB'); i.thumbnail((420,900)); i.save(sys.argv[2],quality=55)" "out/$1.png" "out/$1.jpg" &&
+    { echo "JPG-$1-BEGIN"; base64 -w 200 "out/$1.jpg"; echo "JPG-$1-END"; }
   adb shell am force-stop "$PKG"
 }
+pip install -q --break-system-packages pillow
+look warmup
 look none
 # A gamepad: 16 buttons, two sticks and two triggers (8 bits each), as a Bluetooth HID device.
 python3 - > pad.json <<'P'
